@@ -1,0 +1,9 @@
+node_modules
+**/node_modules
+server/data
+web/dist
+web/dev-dist
+**/.reticle
+.git
+.env
+*.log

@@ -1,0 +1,173 @@
+{
+  "version": 2,
+  "name": "send-service-update",
+  "projectId": "detailing-studio-web-ae44a5c2",
+  "createdAt": 1792306704727,
+  "steps": [
+    {
+      "tool": "reticle_act_sequence",
+      "anchor": {
+        "kind": "testid",
+        "value": "new-job-link",
+        "source": {
+          "file": "src/pages/Home.tsx",
+          "line": 126,
+          "column": 7
+        }
+      },
+      "steps": [
+        {
+          "tool": "reticle_act",
+          "anchor": {
+            "kind": "testid",
+            "value": "new-job-link",
+            "source": {
+              "file": "src/pages/Home.tsx",
+              "line": 126,
+              "column": 7
+            }
+          },
+          "args": {},
+          "action": "click",
+          "expect": {
+            "kind": "route",
+            "pathname": "/new"
+          }
+        },
+        {
+          "tool": "reticle_act",
+          "anchor": {
+            "kind": "testid",
+            "value": "customer-search",
+            "source": {
+              "file": "src/pages/NewJob.tsx",
+              "line": 273,
+              "column": 15
+            }
+          },
+          "args": {
+            "value": "KA02CD5678"
+          },
+          "action": "fill",
+          "expect": {
+            "kind": "element",
+            "query": {
+              "testid": "customer-option"
+            }
+          }
+        },
+        {
+          "tool": "reticle_act",
+          "anchor": {
+            "kind": "testid",
+            "value": "customer-option",
+            "source": {
+              "file": "src/pages/NewJob.tsx",
+              "line": 280,
+              "column": 40
+            }
+          },
+          "args": {},
+          "action": "click",
+          "expect": {
+            "kind": "element",
+            "query": {
+              "testid": "selected-customer"
+            }
+          }
+        },
+        {
+          "tool": "reticle_act",
+          "anchor": {
+            "kind": "testid",
+            "value": "photo-input",
+            "source": {
+              "file": "src/pages/NewJob.tsx",
+              "line": 314,
+              "column": 9
+            }
+          },
+          "args": {
+            "path": "C:\\Users\\harsh\\car_updates\\web\\public\\icons\\icon-192.png"
+          },
+          "action": "upload",
+          "expect": {
+            "kind": "element",
+            "query": {
+              "testid": "photo-preview"
+            }
+          }
+        },
+        {
+          "tool": "reticle_act",
+          "anchor": {
+            "kind": "testid",
+            "value": "service-select",
+            "source": {
+              "file": "src/pages/NewJob.tsx",
+              "line": 346,
+              "column": 13
+            }
+          },
+          "args": {
+            "value": "2"
+          },
+          "action": "select",
+          "expect": {
+            "kind": "element",
+            "query": {
+              "testid": "submit-update"
+            },
+            "state": "enabled"
+          }
+        },
+        {
+          "tool": "reticle_act",
+          "anchor": {
+            "kind": "testid",
+            "value": "submit-update",
+            "source": {
+              "file": "src/components/ui.tsx",
+              "line": 45,
+              "column": 10
+            }
+          },
+          "args": {},
+          "action": "click",
+          "expect": {
+            "kind": "allOf",
+            "predicates": [
+              {
+                "kind": "net",
+                "method": "POST",
+                "urlContains": "/api/jobs",
+                "status": 201
+              },
+              {
+                "kind": "text",
+                "contains": "Update sent"
+              },
+              {
+                "kind": "text",
+                "contains": "Interior Vacuum & Wipe"
+              }
+            ]
+          }
+        }
+      ],
+      "timeoutMs": 15000
+    }
+  ],
+  "startPath": "/",
+  "intent": "a worker can turn a finished car into a customer WhatsApp update: find the car by number, attach the after-service photo, choose the service, send — the POST /api/jobs 201 and the confirmation showing the exact message the customer receives",
+  "requires": [
+    {
+      "kind": "route",
+      "pathname": "/"
+    }
+  ],
+  "author": {
+    "agent": "opencode"
+  },
+  "intentId": "flow:send-service-update"
+}
