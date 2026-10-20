@@ -106,7 +106,7 @@ have no disk to keep the database on and cannot run the native SQLite module. Go
 
 | Host | What you need | Notes |
 | --- | --- | --- |
-| **Railway** | a volume mounted at `/data` | Easiest: connect the repo, add a volume, set env vars, done |
+| **Railway** | a Railway Volume mounted at `/data` | Easiest: connect the repo, add a volume, set env vars. `railway.json` in this repo is already set up for it |
 | **Render** | a Persistent Disk mounted at `/data` | Web Service; the disk is a paid add-on. `render.yaml` in this repo deploys it in one click |
 | **Fly.io** | a volume at `/data` | More control, more CLI |
 | **A VPS** (Hetzner, DigitalOcean…) | a disk and Docker | Cheapest at scale, you own the machine |
@@ -131,6 +131,22 @@ Whichever you pick, the steps are the same:
    (browsers block it as mixed content). Every host above gives you TLS automatically.
 5. **One instance only.** The database is a single SQLite file: do not scale replicas, and do not
    run two API processes against the same volume.
+
+### On Railway
+
+`railway.json` in this repo already tells Railway to build the Dockerfile, health-check
+`/api/health`, and keep the data on a volume. What is left is the dashboard:
+
+1. **New project → Deploy from GitHub repo** (the repo is `concealedaaryan/Car-service-updates`).
+2. **Add a Railway Volume** to the service: service → *Volumes* → Add volume, mount path `/data`.
+   Without it the database and the photos are wiped on every redeploy.
+3. **Variables**: `DATA_DIR=/data`, `CORS_ORIGIN=https://your-app.vercel.app`,
+   `PUBLIC_URL=https://<your-railway-domain>`, `TZ=Asia/Kolkata`, `WHATSAPP_MODE=simulator`.
+4. **Generate a domain** — HTTPS is automatic — and put that address in the web app's
+   `VITE_API_BASE`.
+
+The image deliberately does not declare `VOLUME`: Railway rejects that instruction, so the
+volume is added as a Railway Volume instead.
 
 ### Web app on Vercel, API on its own host
 
@@ -170,7 +186,8 @@ docker run -d --name studio-updates \
 ```
 
 - `-v studio-data:/data` keeps the SQLite database **and** the uploaded photos — without it, every
-  redeploy wipes the studio's records.
+  redeploy wipes the studio's records. The image does not declare `VOLUME` (Railway rejects that
+  instruction), so mount the volume yourself — `-v` here, or a Railway Volume on Railway.
 - Put it behind HTTPS (a reverse proxy, or your host's TLS) — needed for the webhook and for the
   PWA to be installable on many phones.
 

@@ -25,8 +25,10 @@ COPY --from=build /app/server/package.json ./server/package.json
 COPY --from=build /app/server/dist ./server/dist
 COPY --from=build /app/web/dist ./web/dist
 
-# SQLite database + uploaded photos live here — mount a volume to keep them.
-VOLUME ["/data"]
+# SQLite database + uploaded photos live here — mount a volume at /data to keep
+# them. The Dockerfile must not declare VOLUME: Railway (and some builders)
+# reject that instruction, so the volume is added in the host's settings
+# instead — Railway: "Volumes" on the service; Docker: -v studio-data:/data.
 EXPOSE 4000
 
 CMD ["node", "server/dist/index.js"]
