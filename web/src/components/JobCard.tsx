@@ -3,6 +3,7 @@ import { RowArrow } from './ui';
 import { AlertTriangle, Car, Check, CheckCheck } from './icons';
 import type { Job } from '../lib/types';
 import { carPlate, timeAgo } from '../lib/format';
+import { mediaUrl } from '../lib/api';
 
 /** The message's state, in the state's own colour — never a bare dot. */
 export function MessageStateChip({ state }: { state: string | null }) {
@@ -60,7 +61,7 @@ export default function JobCard({ job }: { job: Job }) {
 
       {job.photoPath ? (
         <img
-          src={job.photoPath}
+          src={mediaUrl(job.photoPath)}
           alt={`${carPlate(job.carNumber)} after service`}
           loading="lazy"
           className="h-14 w-14 shrink-0 rounded-[1.1rem] object-cover ring-1 ring-[rgba(11,18,32,0.08)]"

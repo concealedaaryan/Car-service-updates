@@ -28,6 +28,21 @@ export class ApiError extends Error {
 
 const TOKEN_KEY = 'dsu.token';
 
+/**
+ * Where the API lives. Empty means "the same origin as this page" — how the app
+ * runs when the server serves the built web app itself. Set VITE_API_BASE when
+ * the web app is hosted apart from the API (web on Vercel, API on its own
+ * host), e.g. VITE_API_BASE=https://api.studio.example.com
+ */
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '');
+
+/** An absolute URL for a file the API serves — the job photos live under /uploads. */
+export function mediaUrl(path: string | null | undefined): string {
+  if (!path) return '';
+  if (/^https?:/i.test(path)) return path;
+  return `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
@@ -50,7 +65,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   let res: Response;
   try {
-    res = await fetch(path, { ...options, headers });
+    res = await fetch(`${API_BASE}${path}`, { ...options, headers });
   } catch {
     throw new ApiError(0, "Can't reach the studio server. Check the Wi-Fi and try again.");
   }

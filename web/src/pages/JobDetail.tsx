@@ -5,7 +5,7 @@ import WhatsappBubble from '../components/WhatsappBubble';
 import { MessageStateChip } from '../components/JobCard';
 import { Alert, Button, Reveal, Row, Section, SkeletonSection } from '../components/ui';
 import { useToast } from '../context/ToastContext';
-import { api } from '../lib/api';
+import { api, mediaUrl } from '../lib/api';
 import { carPlate, formatDateTime, prettyPhone } from '../lib/format';
 import type { Customer, Job, Message, Service } from '../lib/types';
 
@@ -114,7 +114,7 @@ export default function JobDetail() {
           <div className="panel hairline">
             {job.photoPath ? (
               <img
-                src={job.photoPath}
+                src={mediaUrl(job.photoPath)}
                 alt={`${carPlate(job.carNumber)} after service`}
                 className="max-h-96 w-full object-cover"
               />

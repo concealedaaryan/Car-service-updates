@@ -3,8 +3,10 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 import { reticle } from '@reticlehq/vite-plugin';
-export default defineConfig({
-  plugins: [reticle(),
+export default defineConfig(({ command }) => ({
+  plugins: [
+    // Reticle instruments the dev server only — it is never part of a build.
+    ...(command === 'serve' ? [reticle()] : []),
     react(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -52,4 +54,4 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
   },
-});
+}));
