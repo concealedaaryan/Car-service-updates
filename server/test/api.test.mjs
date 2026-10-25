@@ -39,9 +39,15 @@ async function call(method, url, body, opts = {}) {
 }
 
 before(async () => {
+  // Run hermetically: ignore any developer's server/.env (DSU_NO_DOTENV) and
+  // strip WhatsApp overrides that live-mode credentials could leak in.
+  const env = { ...process.env, PORT: String(port), DATA_DIR: dataDir, SEED_DEMO: '1', DSU_NO_DOTENV: '1' };
+  for (const key of Object.keys(env)) {
+    if (/^WHATSAPP_/i.test(key)) delete env[key];
+  }
   child = spawn(process.execPath, ['dist/index.js'], {
     cwd: serverRoot,
-    env: { ...process.env, PORT: String(port), DATA_DIR: dataDir, SEED_DEMO: '1' },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stderr.on('data', (chunk) => process.stderr.write(`[server] ${chunk}`));
@@ -173,10 +179,13 @@ test('creating a job sends (simulates) the WhatsApp message with the right value
   assert.match(data.job.photoPath, /^\/uploads\/job-\d+-/);
   assert.ok(data.job.messageState === 'sent');
 
-  // The customer-facing text carries the quotes the studio asked for.
-  assert.match(data.message.body, /\*KA01AB1234\*/);
-  assert.match(data.message.body, /\*Bay 1\*/);
-  assert.ok(data.message.body.includes(`*${service.name}*`), 'service name is in the message');
+  // The customer-facing text is exactly the Meta-approved template.
+  assert.ok(
+    data.message.body.includes(
+      `Dear customer,\n\nYour car KA01AB1234 parked in Bay 1 - service ${service.name} has been completed.`,
+    ),
+    'message body matches the approved template',
+  );
 
   // The three template parameters, in order: car number, bay, service.
   assert.deepEqual(JSON.parse(data.message.params), ['KA01AB1234', 'Bay 1', service.name]);

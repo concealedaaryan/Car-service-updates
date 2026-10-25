@@ -20,11 +20,12 @@ export interface SendParams {
 }
 
 /**
- * Message body. The three {{...}} placeholders map 1:1 to the WhatsApp
- * template variables, in this order:  {{1}} car number, {{2}} bay, {{3}} service.
+ * Message body — must match the Meta-approved template exactly.
+ * The three {{...}} placeholders map 1:1 to the WhatsApp template variables,
+ * in this order:  {{1}} car number, {{2}} bay, {{3}} service.
  */
 export const MESSAGE_TEMPLATE_TEXT =
-  'Dear customer,\n\nYour car *{{CAR_NUMBER}}* parked in *{{BAY}}* — service *{{SERVICE}}* has been completed.';
+  'Dear customer,\n\nYour car {{CAR_NUMBER}} parked in {{BAY}} - service {{SERVICE}} has been completed.';
 
 export function fillTemplate(text: string, p: SendParams): string {
   return text

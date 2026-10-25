@@ -1,4 +1,5 @@
-import { Router } from 'express';
+import crypto from 'node:crypto';
+import express, { Router } from 'express';
 import db from '../db.js';
 import { getWhatsappConfig } from '../settings.js';
 
@@ -37,9 +38,24 @@ interface InboundPayload {
 /**
  * POST /api/whatsapp/webhook — delivery receipts and customer replies.
  * Always answered with 200 (Meta retries otherwise); processing is best effort.
+ *
+ * When WHATSAPP_APP_SECRET is set, the X-Hub-Signature-256 header is verified
+ * against the untouched request bytes, so only Meta's servers are accepted.
  */
 router.post('/webhook', (req, res) => {
   try {
+    const secret = process.env.WHATSAPP_APP_SECRET?.trim();
+    if (secret) {
+      const raw = (req as express.Request & { rawBody?: Buffer }).rawBody;
+      const header = String(req.get('x-hub-signature-256') ?? '');
+      const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(raw ?? '').digest('hex');
+      const a = Buffer.from(header);
+      const b = Buffer.from(expected);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return res.status(401).send('Invalid webhook signature');
+      }
+    }
+
     const body = req.body as {
       object?: string;
       entry?: {
