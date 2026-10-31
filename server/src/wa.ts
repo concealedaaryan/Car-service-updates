@@ -17,6 +17,8 @@ export interface SendParams {
   bay?: string | null;
   serviceName: string;
   jobId?: number | null;
+  /** Public URL Meta fetches for the template's image header (the after-service photo). */
+  photoUrl?: string | null;
 }
 
 /**
@@ -76,6 +78,12 @@ export async function sendTheMessage(p: SendParams): Promise<SendResult> {
   }
 
   const url = `https://graph.facebook.com/${cfg.graphVersion}/${cfg.phoneNumberId}/messages`;
+  const components: Record<string, unknown>[] = [
+    { type: 'body', parameters: params.map((text) => ({ type: 'text', text })) },
+  ];
+  // The approved template carries an image header — its photo must be sent
+  // every time, otherwise Meta answers "header: Format mismatch".
+  if (p.photoUrl) components.unshift({ type: 'header', parameters: [{ type: 'image', image: { link: p.photoUrl } }] });
   const payload = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
@@ -84,12 +92,7 @@ export async function sendTheMessage(p: SendParams): Promise<SendResult> {
     template: {
       name: cfg.templateName,
       language: { code: cfg.templateLang ?? 'en' },
-      components: [
-        {
-          type: 'body',
-          parameters: params.map((text) => ({ type: 'text', text })),
-        },
-      ],
+      components,
     },
   };
 

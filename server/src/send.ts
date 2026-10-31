@@ -1,4 +1,5 @@
 import db from './db.js';
+import { absoluteUploadUrl } from './photos.js';
 import { getWhatsappConfig } from './settings.js';
 import { MESSAGE_COLS } from './util.js';
 import { MESSAGE_TEMPLATE_TEXT, fillTemplate, sendTheMessage, templateParams, type SendParams } from './wa.js';
@@ -22,13 +23,21 @@ export async function sendServiceMessage(opts: {
   carNumber: string;
   bay?: string | null;
   serviceName: string;
+  /** Overrides the job's own photo — used by the Settings test button. */
+  photoUrl?: string | null;
 }): Promise<SendOutput> {
+  const jobPhoto = opts.jobId
+    ? (db.prepare(`SELECT photo_path AS photoPath FROM jobs WHERE id = ?`).get(opts.jobId) as
+        | { photoPath: string | null }
+        | undefined)?.photoPath
+    : null;
   const params: SendParams = {
     phone: opts.phone,
     name: opts.name ?? null,
     carNumber: opts.carNumber,
     bay: opts.bay ?? null,
     serviceName: opts.serviceName,
+    photoUrl: opts.photoUrl ?? absoluteUploadUrl(jobPhoto),
   };
   const body = fillTemplate(MESSAGE_TEMPLATE_TEXT, params);
   const tplParams = templateParams(params);
@@ -85,7 +94,19 @@ export async function retryMessage(messageId: number): Promise<SendOutput> {
 
   const tplParams = JSON.parse(row.params || '[]') as string[];
   const [carNumber = '', bay = '', serviceName = ''] = tplParams;
-  const params: SendParams = { phone: row.phone, name: row.toName, carNumber, bay, serviceName };
+  const jobPhoto = row.jobId
+    ? (db.prepare(`SELECT photo_path AS photoPath FROM jobs WHERE id = ?`).get(row.jobId) as
+        | { photoPath: string | null }
+        | undefined)?.photoPath
+    : null;
+  const params: SendParams = {
+    phone: row.phone,
+    name: row.toName,
+    carNumber,
+    bay,
+    serviceName,
+    photoUrl: absoluteUploadUrl(jobPhoto),
+  };
   const cfg = getWhatsappConfig();
   const result = await sendTheMessage(params);
 

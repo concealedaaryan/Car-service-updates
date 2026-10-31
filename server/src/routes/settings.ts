@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { sendServiceMessage } from '../send.js';
+import { absoluteUploadUrl, copySamplePhoto } from '../photos.js';
 import { getWhatsappConfig, publicWhatsappConfig, updateWhatsappConfig } from '../settings.js';
 import { isValidPhone, normalizePhone } from '../util.js';
 
@@ -41,6 +42,12 @@ router.post('/whatsapp/test', async (req, res) => {
     return res.status(400).json({ error: 'Enter a valid phone number with country code, e.g. +91 98765 43210' });
   }
   const cfg = getWhatsappConfig();
+  // The template carries an image header, so the test sends the bundled sample
+  // photo exactly as a real job would carry its after-service photo.
+  const sampleUrl = absoluteUploadUrl(
+    copySamplePhoto(),
+    process.env.PUBLIC_URL?.replace(/\/$/, '') ?? `${req.protocol}://${req.get('host')}`,
+  );
   const result = await sendServiceMessage({
     jobId: null,
     customerId: null,
@@ -49,6 +56,7 @@ router.post('/whatsapp/test', async (req, res) => {
     carNumber: 'KA01AB1234',
     bay: 'Bay 1',
     serviceName: 'Ceramic Coating',
+    photoUrl: sampleUrl,
   });
   res.json({
     ok: result.ok,

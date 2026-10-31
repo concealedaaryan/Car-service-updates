@@ -1,6 +1,33 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { uploadsDir } from './paths.js';
+import { SERVER_ROOT, uploadsDir } from './paths.js';
+
+/**
+ * Absolute URL for a file under /uploads. WhatsApp fetches template header
+ * images itself, so it needs a public address, not a relative path.
+ */
+export function absoluteUploadUrl(
+  publicPath: string | null | undefined,
+  baseUrl?: string,
+): string | null {
+  if (!publicPath) return null;
+  const base = (baseUrl ?? process.env.PUBLIC_URL)?.replace(/\/+$/, '');
+  return base ? `${base}${publicPath.startsWith('/') ? publicPath : `/${publicPath}`}` : null;
+}
+
+/**
+ * Copy the bundled sample photo into uploads once, so the Settings → WhatsApp
+ * test message can carry a real image header without an existing job's photo.
+ */
+export function copySamplePhoto(): string | null {
+  const target = path.join(uploadsDir(), 'sample-car.jpg');
+  try {
+    if (!fs.existsSync(target)) fs.copyFileSync(path.join(SERVER_ROOT, 'assets', 'sample-car.jpg'), target);
+    return '/uploads/sample-car.jpg';
+  } catch {
+    return null; // asset or uploads folder unavailable — test simply goes out without the photo
+  }
+}
 
 const MAX_BYTES = 15 * 1024 * 1024; // 15 MB
 
