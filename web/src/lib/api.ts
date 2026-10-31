@@ -34,7 +34,7 @@ const TOKEN_KEY = 'dsu.token';
  * the web app is hosted apart from the API (web on Vercel, API on its own
  * host), e.g. VITE_API_BASE=https://api.studio.example.com
  */
-export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '');
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? 'https://car-service-updates-production.up.railway.app').replace(/\/+$/, '');
 
 /** An absolute URL for a file the API serves — the job photos live under /uploads. */
 export function mediaUrl(path: string | null | undefined): string {
