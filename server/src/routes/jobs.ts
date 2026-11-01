@@ -60,6 +60,102 @@ router.get('/stats', (_req, res) => {
   res.json({ stats, recentJobs: recent });
 });
 
+/**
+ * GET /api/jobs/counts?customerId=&month=YYYY-MM
+ * The wash-count sheet for one car, one month: rows are the counted services
+ * (plus any Custom labels actually used), columns are the days of the month.
+ * Every uploaded update adds its own day automatically — workers never type
+ * a date, the server clock decides.
+ */
+router.get('/counts', (req, res) => {
+  const customerId = Number(req.query.customerId);
+  if (!Number.isInteger(customerId) || customerId <= 0) {
+    return res.status(400).json({ error: 'customerId is required' });
+  }
+  const customer = db
+    .prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`)
+    .get(customerId) as
+    | { packageName: string | null; packageCleans: number | null }
+    | undefined;
+  if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+  const monthParam = String(req.query.month ?? '').trim();
+  const month = /^\d{4}-\d{2}$/.test(monthParam)
+    ? monthParam
+    : (db.prepare(`SELECT strftime('%Y-%m', date('now','localtime')) AS m`).get() as { m: string }).m;
+  const days = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+
+  const usages = db
+    .prepare(
+      `SELECT s.code AS code, j.custom_label AS customLabel,
+              CAST(strftime('%d', date(j.created_at, 'localtime')) AS INTEGER) AS day
+       FROM jobs j JOIN services s ON s.id = j.service_id
+       WHERE j.customer_id = ? AND strftime('%Y-%m', date(j.created_at, 'localtime')) = ?`,
+    )
+    .all(customerId, month) as { code: string | null; customLabel: string | null; day: number }[];
+
+  // Row names come from the services table so a rename flows through;
+  // the three package rows are always on the sheet even at zero.
+  const fallback: Record<string, string> = {
+    waterless: 'Waterless Wash',
+    foam: 'Triple Foam Wash',
+    interior: 'Interior Cleaning',
+  };
+  const names: Record<string, string> = { ...fallback };
+  for (const s of db.prepare(`SELECT code, name FROM services WHERE code IS NOT NULL`).all() as {
+    code: string;
+    name: string;
+  }[]) {
+    names[s.code] = s.name;
+  }
+
+  interface SheetRow {
+    name: string;
+    code: string | null;
+    counts: Record<string, number>;
+  }
+  const rows: SheetRow[] = ['waterless', 'foam', 'interior'].map((code) => ({
+    name: names[code],
+    code,
+    counts: {},
+  }));
+  const byKey = new Map<string, SheetRow>(rows.map((r) => [r.code as string, r]));
+  const totals: Record<string, number> = { waterless: 0, foam: 0, interior: 0 };
+
+  for (const u of usages) {
+    let key: string | null = u.code ?? null;
+    if (key && !byKey.has(key)) key = null; // unknown/legacy code — ignore
+    if (!key && u.customLabel) {
+      key = `custom:${u.customLabel}`;
+      if (!byKey.has(key)) {
+        const row: SheetRow = { name: u.customLabel, code: null, counts: {} };
+        byKey.set(key, row);
+        rows.push(row);
+      }
+    }
+    if (!key) continue; // a non-counted service without a label stays off the sheet
+    const row = byKey.get(key)!;
+    row.counts[u.day] = (row.counts[u.day] ?? 0) + 1;
+    totals[key] = (totals[key] ?? 0) + 1;
+  }
+
+  // Package maths stays honest: only the three counted tiles fill it.
+  const packageCleans = Number(customer.packageCleans) || 0;
+  const used = totals.waterless + totals.foam + totals.interior;
+  const remaining = packageCleans > 0 ? Math.max(packageCleans - used, 0) : null;
+
+  res.json({
+    customerId,
+    month,
+    days,
+    rows,
+    totals,
+    used,
+    package: { name: customer.packageName, cleans: customer.packageCleans },
+    remaining,
+  });
+});
+
 /** GET /api/jobs/:id — full detail with customer, service and message history. */
 router.get('/:id', (req, res) => {
   const id = Number(req.params.id);
@@ -92,6 +188,8 @@ router.post('/', async (req, res) => {
   // A signed-in worker is recorded under their own name — no typing around it.
   const worker =
     req.user?.role === 'worker' ? req.user.name : String(body.worker ?? '').trim() || null;
+  // The Custom tile: the worker types what the service actually was.
+  const customLabel = String(body.customLabel ?? '').trim() || null;
 
   const customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(customerId) as
     | { id: number; name: string | null; phone: string; carNumber: string; bay: string | null; whatsappOptIn: number }
@@ -103,9 +201,16 @@ router.post('/', async (req, res) => {
     | undefined;
   if (!service) return res.status(400).json({ error: 'Choose a service from the list' });
 
+  // The bay the worker picked is confirmation the car sits there — keep the book current.
+  const pickedBay = String(body.bay ?? '').trim() || null;
+  if (pickedBay && pickedBay !== customer.bay) {
+    db.prepare(`UPDATE customers SET bay = ?, updated_at = datetime('now') WHERE id = ?`).run(pickedBay, customer.id);
+    customer.bay = pickedBay;
+  }
+
   const info = db
-    .prepare(`INSERT INTO jobs (customer_id, service_id, worker, status) VALUES (?, ?, ?, 'completed')`)
-    .run(customer.id, service.id, worker);
+    .prepare(`INSERT INTO jobs (customer_id, service_id, worker, status, custom_label) VALUES (?, ?, ?, 'completed', ?)`)
+    .run(customer.id, service.id, worker, customLabel);
   const jobId = Number(info.lastInsertRowid);
 
   if (typeof body.photo === 'string' && body.photo.length > 0) {
@@ -139,7 +244,8 @@ router.post('/', async (req, res) => {
     name: customer.name,
     carNumber: customer.carNumber,
     bay: customer.bay,
-    serviceName: service.name,
+    // A custom label replaces the service name in the {{3}} slot.
+    serviceName: customLabel ?? service.name,
   });
 
   const message = db.prepare(`SELECT ${MESSAGE_COLS} FROM messages WHERE id = ?`).get(send.messageId);

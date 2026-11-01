@@ -7,6 +7,7 @@ import db from './db.js';
 import { uploadsDir, webDistDir } from './paths.js';
 import { getWhatsappConfig, publicWhatsappConfig } from './settings.js';
 import { verifyPin } from './pins.js';
+import baysRouter from './routes/bays.js';
 import customersRouter from './routes/customers.js';
 import jobsRouter from './routes/jobs.js';
 import messagesRouter from './routes/messages.js';
@@ -73,16 +74,22 @@ const adminForWrites: RequestHandler = (req, res, next) =>
 
 /** Customers: searching mid-update is fine; the customer book is the owner's. */
 const customerAccess: RequestHandler = (req, res, next) =>
-  req.method === 'GET' && String(req.query.q ?? '').trim() ? next() : requireAdmin(req, res, next);
+  req.method === 'GET' && (String(req.query.q ?? '').trim() || String(req.query.bay ?? '').trim())
+    ? next()
+    : requireAdmin(req, res, next);
 
-/** Jobs: sending one is the worker's whole job; reading or deleting them is not. */
-const jobAccess: RequestHandler = (req, res, next) =>
-  req.method === 'POST' ? next() : requireAdmin(req, res, next);
+/** Jobs: sending one — and the count sheet for the car in hand — is the worker's; the rest is the owner's. */
+const jobAccess: RequestHandler = (req, res, next) => {
+  if (req.method === 'POST') return next();
+  if (req.method === 'GET' && req.path === '/counts') return next();
+  return requireAdmin(req, res, next);
+};
 
 app.use('/api/auth', authRouter);
 app.use('/api/customers', requireAuth, customerAccess, customersRouter);
 app.use('/api/services', requireAuth, adminForWrites, servicesRouter);
 app.use('/api/jobs', requireAuth, jobAccess, jobsRouter);
+app.use('/api/bays', requireAuth, baysRouter);
 app.use('/api/messages', requireAuth, requireAdmin, messagesRouter);
 app.use('/api/settings', requireAuth, requireAdmin, settingsRouter);
 app.use('/api/users', usersRouter);

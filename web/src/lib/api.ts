@@ -1,5 +1,7 @@
 import type {
+  Bay,
   BootstrapData,
+  CountsSheet,
   CreateJobResult,
   Customer,
   Job,
@@ -87,6 +89,10 @@ export interface CreateJobPayload {
   serviceId: number;
   worker?: string;
   photo?: string | null;
+  /** The bay picked in the flow — keeps the customer book current. */
+  bay?: string | null;
+  /** Typed label for the Custom service — counts as its own row. */
+  customLabel?: string | null;
 }
 
 /** The API accepts booleans or 0/1 for the flag fields. */
@@ -97,6 +103,8 @@ export interface CustomerInput {
   bay?: string | null;
   whatsappOptIn?: number | boolean;
   notes?: string | null;
+  packageName?: string | null;
+  packageCleans?: number | null;
 }
 
 export interface ServiceInput {
@@ -141,6 +149,10 @@ export const api = {
   // customers
   customers: (q?: string) =>
     request<{ customers: Customer[] }>(`/api/customers${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  /** The cars parked in one bay — how the floor picks the right car. */
+  customersByBay: (bay: string) =>
+    request<{ customers: Customer[] }>(`/api/customers?bay=${encodeURIComponent(bay)}`),
+  bays: () => request<{ bays: Bay[] }>('/api/bays'),
   createCustomer: (body: CustomerInput) =>
     request<{ customer: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify(body) }),
   updateCustomer: (id: number, body: CustomerInput) =>
@@ -159,6 +171,11 @@ export const api = {
   },
   job: (id: number) =>
     request<{ job: Job; customer: Customer; service: Service; messages: Message[] }>(`/api/jobs/${id}`),
+  /** The car's count sheet: rows = services, columns = days of the month. */
+  counts: (customerId: number, month?: string) => {
+    const qs = month ? `&month=${encodeURIComponent(month)}` : '';
+    return request<CountsSheet>(`/api/jobs/counts?customerId=${customerId}${qs}`);
+  },
   createJob: (payload: CreateJobPayload) =>
     request<CreateJobResult>('/api/jobs', { method: 'POST', body: JSON.stringify(payload) }),
   deleteJob: (id: number) => request<{ ok: boolean }>(`/api/jobs/${id}`, { method: 'DELETE' }),

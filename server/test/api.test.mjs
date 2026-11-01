@@ -83,7 +83,13 @@ after(async () => {
 test('bootstrap serves services and simulator config', async () => {
   const { status, data } = await call('GET', '/api/bootstrap');
   assert.equal(status, 200);
-  assert.ok(data.services.length >= 5, 'seed services are present');
+  // The four floor tiles: three counted packages plus a typed Custom.
+  assert.ok(data.services.length >= 4, 'floor services are present');
+  const codes = new Set(data.services.map((service) => service.code));
+  for (const code of ['waterless', 'foam', 'interior']) {
+    assert.ok(codes.has(code), `${code} is on the list`);
+  }
+  assert.ok(codes.has(null), 'Custom is on the list');
   assert.equal(data.whatsapp.mode, 'simulator');
   assert.equal(data.whatsapp.needsSetup, true);
 });
@@ -157,6 +163,123 @@ test('a worker can send an update but cannot open the owner screens', async () =
   assert.equal((await call('GET', '/api/settings/whatsapp', undefined, { token: workerToken })).status, 403);
   assert.equal((await call('PUT', '/api/settings/whatsapp', { mode: 'live' }, { token: workerToken })).status, 403);
   assert.equal((await call('GET', '/api/users', undefined, { token: workerToken })).status, 403);
+});
+
+test('the bay flow: bay list, bay search, phone hidden from the floor', async () => {
+  const workerToken = (
+    await call('POST', '/api/auth/login', { phone: '9876510003', pin: '2222' }, { token: null })
+  ).data.token;
+
+  // The bay list works for everyone behind sign-in.
+  const bays = await call('GET', '/api/bays', undefined, { token: workerToken });
+  assert.equal(bays.status, 200);
+  assert.ok(bays.data.bays.some((bay) => bay.bay === 'Bay 3' && bay.cars >= 1), 'Bay 3 with its cars');
+
+  // Workers can look up the cars in one bay...
+  const bayCars = await call('GET', '/api/customers?bay=Bay 3', undefined, { token: workerToken });
+  assert.equal(bayCars.status, 200);
+  assert.ok(bayCars.data.customers.some((customer) => customer.carNumber === 'KA03EF9012'));
+  // ...but the phone numbers stay home — every car, worker or not.
+  for (const car of bayCars.data.customers) {
+    assert.ok(!('phone' in car), 'the phone number never reaches the floor');
+  }
+
+  // A bay nobody records is an empty answer, an error only if the params are missing.
+  assert.equal((await call('GET', '/api/customers?bay=Nowhere', undefined, { token: workerToken })).status, 200);
+  assert.equal((await call('GET', '/api/customers', undefined, { token: workerToken })).status, 403);
+
+  // The owner still sees the numbers on the same call.
+  const ownerCars = await call('GET', '/api/customers?bay=Bay 3');
+  assert.equal(ownerCars.status, 200);
+  assert.ok(ownerCars.data.customers.some((customer) => customer.phone), 'the owner gets the numbers');
+
+  // And the count sheet is on the worker's screen too.
+  const car = bayCars.data.customers.find((customer) => customer.carNumber === 'KA03EF9012');
+  const sheet = await call('GET', `/api/jobs/counts?customerId=${car.id}`, undefined, { token: workerToken });
+  assert.equal(sheet.status, 200);
+  assert.match(sheet.data.month, /^\d{4}-\d{2}$/);
+});
+
+test('picking a bay on the job keeps the customer book current', async () => {
+  const customer = (await call('GET', '/api/customers?q=KA04GH3456')).data.customers[0];
+  const service = (await call('GET', '/api/services')).data.services[0];
+
+  const job = await call('POST', '/api/jobs', {
+    customerId: customer.id,
+    serviceId: service.id,
+    bay: 'Bay 44',
+    photo: PIXEL_PNG,
+  });
+  assert.equal(job.status, 201);
+  // The message goes out with the bay the worker picked.
+  assert.equal(JSON.parse(job.data.message.params)[1], 'Bay 44');
+
+  // And the book now says the same.
+  const after = (await call('GET', '/api/customers?q=KA04GH3456')).data.customers[0];
+  assert.equal(after.bay, 'Bay 44');
+});
+
+test('the count sheet: day cells fill themselves, totals and package maths', async () => {
+  const created = await call('POST', '/api/customers', {
+    name: 'Counted car',
+    phone: '+919876502001',
+    carNumber: 'KA11CC0001',
+    bay: 'Bay 11',
+    packageName: 'Monthly 10',
+    packageCleans: 10,
+  });
+  assert.equal(created.status, 201);
+  const customer = created.data.customer;
+  const services = (await call('GET', '/api/services')).data.services;
+  const waterless = services.find((service) => service.code === 'waterless');
+  const foam = services.find((service) => service.code === 'foam');
+  const custom = services.find((service) => service.code === null);
+
+  await call('POST', '/api/jobs', { customerId: customer.id, serviceId: waterless.id, photo: PIXEL_PNG });
+  await call('POST', '/api/jobs', { customerId: customer.id, serviceId: foam.id, photo: PIXEL_PNG });
+  const labelled = await call('POST', '/api/jobs', {
+    customerId: customer.id,
+    serviceId: custom.id,
+    customLabel: 'Polish plus wax',
+    photo: PIXEL_PNG,
+  });
+  assert.equal(labelled.status, 201);
+  // The custom tile speaks for itself in the message.
+  assert.match(labelled.data.message.body, /service Polish plus wax has been completed/);
+  assert.deepEqual(JSON.parse(labelled.data.message.params), ['KA11CC0001', 'Bay 11', 'Polish plus wax']);
+
+  const { status, data: sheet } = await call('GET', `/api/jobs/counts?customerId=${customer.id}`);
+  assert.equal(status, 200);
+  assert.ok(/^\d{4}-\d{2}$/.test(sheet.month), 'a YYYY-MM month from the server clock');
+  assert.ok(sheet.days >= 28 && sheet.days <= 31, 'the month length is right');
+  assert.equal(sheet.package.name, 'Monthly 10');
+  assert.equal(sheet.package.cleans, 10);
+
+  // Always three counted rows, plus a fourth for the label the worker typed.
+  assert.equal(sheet.rows.length, 4);
+  const today = String(new Date().getDate());
+  const byCode = new Map(sheet.rows.map((row) => [row.code ?? row.name, row]));
+  assert.equal(byCode.get('waterless').counts[today], 1);
+  assert.equal(byCode.get('foam').counts[today], 1);
+  assert.ok(byCode.get('interior').counts[today] === undefined, 'interior has no cleans yet');
+  const polish = sheet.rows.find((row) => row.name === 'Polish plus wax');
+  assert.equal(polish.counts[today], 1, 'the custom row counts itself');
+
+  // Two counted cleans today, and the custom never eats the package.
+  assert.deepEqual(sheet.totals.waterless, 1);
+  assert.deepEqual(sheet.totals.foam, 1);
+  assert.equal(sheet.used, 2);
+  assert.equal(sheet.remaining, 8);
+
+  // A month nobody worked in is all zeros — but the three rows are still there.
+  const past = (await call('GET', `/api/jobs/counts?customerId=${customer.id}&month=2020-01`)).data;
+  assert.equal(past.rows.length, 3);
+  assert.equal(past.used, 0);
+  assert.equal(past.remaining, 10);
+
+  // Bad params get refused.
+  assert.equal((await call('GET', '/api/jobs/counts')).status, 400);
+  assert.equal((await call('GET', '/api/jobs/counts?customerId=99999')).status, 404);
 });
 
 test('creating a job sends (simulates) the WhatsApp message with the right values', async () => {

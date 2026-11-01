@@ -5,6 +5,7 @@ import { CUSTOMER_COLS, asBool01, isValidPhone, normalizePhone } from '../util.j
 const router = Router();
 
 function readBody(body: Record<string, unknown>, fallbackDial: string) {
+  const cleans = Number(body.packageCleans);
   return {
     name: String(body.name ?? '').trim() || null,
     phone: normalizePhone(String(body.phone ?? ''), fallbackDial),
@@ -12,11 +13,26 @@ function readBody(body: Record<string, unknown>, fallbackDial: string) {
     bay: String(body.bay ?? '').trim() || null,
     whatsappOptIn: asBool01(body.whatsappOptIn, 1),
     notes: String(body.notes ?? '').trim() || null,
+    packageName: String(body.packageName ?? '').trim() || null,
+    packageCleans: Number.isFinite(cleans) && cleans > 0 ? Math.round(cleans) : null,
   };
 }
 
-/** GET /api/customers?q=&all= — search by name, phone, car number or bay. */
+/** GET /api/customers?q=&bay=&all= — search by name, phone, car number or bay. */
 router.get('/', (req, res) => {
+  // Floor staff pick bays and cars; the phone number stays backend business.
+  const hidePhone = req.user?.role === 'worker';
+  const mask = (rows: Record<string, unknown>[]) =>
+    hidePhone ? rows.map(({ phone: _phone, ...rest }) => rest) : rows;
+
+  const bay = String(req.query.bay ?? '').trim();
+  if (bay) {
+    const rows = db
+      .prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE bay = ? COLLATE NOCASE ORDER BY car_number LIMIT 200`)
+      .all(bay) as Record<string, unknown>[];
+    return res.json({ customers: mask(rows) });
+  }
+
   const q = String(req.query.q ?? '').trim();
   if (q) {
     const like = `%${q}%`;
@@ -26,14 +42,14 @@ router.get('/', (req, res) => {
          WHERE name LIKE ? OR phone LIKE ? OR car_number LIKE ? OR bay LIKE ?
          ORDER BY updated_at DESC LIMIT 20`,
       )
-      .all(like, like, like, like);
-    return res.json({ customers: rows });
+      .all(like, like, like, like) as Record<string, unknown>[];
+    return res.json({ customers: mask(rows) });
   }
   const all = req.query.all === '1';
   const rows = db
     .prepare(`SELECT ${CUSTOMER_COLS} FROM customers ORDER BY updated_at DESC LIMIT ?`)
-    .all(all ? 500 : 100);
-  res.json({ customers: rows });
+    .all(all ? 500 : 100) as Record<string, unknown>[];
+  res.json({ customers: mask(rows) });
 });
 
 /** POST /api/customers */
@@ -46,10 +62,10 @@ router.post('/', (req, res) => {
   }
   const info = db
     .prepare(
-      `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes, package_name, package_cleans)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(data.name, data.phone, data.carNumber, data.bay, data.whatsappOptIn, data.notes);
+    .run(data.name, data.phone, data.carNumber, data.bay, data.whatsappOptIn, data.notes, data.packageName, data.packageCleans);
   const customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(info.lastInsertRowid);
   res.status(201).json({ customer });
 });
@@ -66,9 +82,10 @@ router.put('/:id', (req, res) => {
     return res.status(400).json({ error: 'Enter a valid phone number, e.g. +91 98765 43210' });
   }
   db.prepare(
-    `UPDATE customers SET name = ?, phone = ?, car_number = ?, bay = ?, whatsapp_opt_in = ?, notes = ?, updated_at = datetime('now')
+    `UPDATE customers SET name = ?, phone = ?, car_number = ?, bay = ?, whatsapp_opt_in = ?, notes = ?,
+      package_name = ?, package_cleans = ?, updated_at = datetime('now')
      WHERE id = ?`,
-  ).run(data.name, data.phone, data.carNumber, data.bay, data.whatsappOptIn, data.notes, id);
+  ).run(data.name, data.phone, data.carNumber, data.bay, data.whatsappOptIn, data.notes, data.packageName, data.packageCleans, id);
   const customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(id);
   res.json({ customer });
 });

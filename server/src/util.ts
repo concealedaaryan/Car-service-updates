@@ -36,14 +36,15 @@ export function asBool01(value: unknown, fallback = 1): number {
 
 // Column aliases (snake_case -> camelCase) shared by the routes.
 export const CUSTOMER_COLS = `id, name, phone, car_number AS carNumber, bay,
-  whatsapp_opt_in AS whatsappOptIn, notes, created_at AS createdAt, updated_at AS updatedAt`;
+  whatsapp_opt_in AS whatsappOptIn, notes, package_name AS packageName,
+  package_cleans AS packageCleans, created_at AS createdAt, updated_at AS updatedAt`;
 
-export const SERVICE_COLS = `id, name, description, active, sort, created_at AS createdAt`;
+export const SERVICE_COLS = `id, name, description, active, sort, code, created_at AS createdAt`;
 
 export const MESSAGE_COLS = `id, job_id AS jobId, customer_id AS customerId, phone, to_name AS toName,
   body, template, params, mode, direction, state, error, wamid, created_at AS createdAt, updated_at AS updatedAt`;
 
 export const JOB_COLS = `j.id AS id, j.customer_id AS customerId, j.service_id AS serviceId, s.name AS serviceName,
-  j.worker AS worker, j.photo_path AS photoPath, j.status, j.created_at AS createdAt`;
+  j.worker AS worker, j.photo_path AS photoPath, j.custom_label AS customLabel, j.status, j.created_at AS createdAt`;
 
 export type { Customer, Job, Message, Service };

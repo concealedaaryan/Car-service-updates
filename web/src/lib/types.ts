@@ -4,18 +4,48 @@ export interface Service {
   description: string | null;
   active: number;
   sort: number;
+  /** Counted package key: waterless | foam | interior. Custom stays null. */
+  code: string | null;
 }
 
 export interface Customer {
   id: number;
   name: string | null;
-  phone: string;
+  /** Hidden from worker accounts — the server keeps the number to itself. */
+  phone?: string;
   carNumber: string;
   bay: string | null;
   whatsappOptIn: number;
   notes: string | null;
+  packageName: string | null;
+  packageCleans: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A bay row for the picker: the label and how many cars sit in it. */
+export interface Bay {
+  bay: string;
+  cars: number;
+}
+
+/** One row of the wash-count sheet. */
+export interface CountsRow {
+  name: string;
+  code: string | null;
+  counts: Record<string, number>;
+}
+
+/** One car's count sheet for a month — the package spreadsheet. */
+export interface CountsSheet {
+  customerId: number;
+  month: string;
+  days: number;
+  rows: CountsRow[];
+  totals: Record<string, number>;
+  used: number;
+  package: { name: string | null; cleans: number | null } | null;
+  remaining: number | null;
 }
 
 export interface Job {
@@ -26,6 +56,8 @@ export interface Job {
   worker: string | null;
   photoPath: string | null;
   status: string;
+  /** Typed label for the Custom service — shows instead of "Custom". */
+  customLabel?: string | null;
   createdAt: string;
   customerName: string | null;
   customerPhone: string;
