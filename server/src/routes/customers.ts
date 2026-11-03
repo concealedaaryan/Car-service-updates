@@ -31,10 +31,11 @@ function readBody(body: Record<string, unknown>, fallbackDial: string) {
 
 /** GET /api/customers?q=&bay=&all= — search by name, phone, car number or bay. */
 router.get('/', (req, res) => {
-  // Floor staff pick bays and cars; the phone number stays backend business.
-  const hidePhone = req.user?.role === 'worker';
+  // The floor works with bays and plates only: the phone number, the owner's
+  // name and the private notes never leave the backend for a worker account.
+  const isWorker = req.user?.role === 'worker';
   const mask = (rows: Record<string, unknown>[]) =>
-    hidePhone ? rows.map(({ phone: _phone, ...rest }) => rest) : rows;
+    isWorker ? rows.map(({ phone: _phone, name: _name, notes: _notes, ...rest }) => rest) : rows;
 
   const bay = String(req.query.bay ?? '').trim();
   if (bay) {
@@ -47,14 +48,20 @@ router.get('/', (req, res) => {
   const q = String(req.query.q ?? '').trim();
   if (q) {
     const like = `%${q}%`;
-    const rows = db
-      .prepare(
-        `SELECT ${CUSTOMER_COLS} FROM customers
-         WHERE name LIKE ? OR phone LIKE ? OR car_number LIKE ? OR bay LIKE ?
-         ORDER BY updated_at DESC LIMIT 20`,
-      )
-      .all(like, like, like, like) as Record<string, unknown>[];
-    return res.json({ customers: mask(rows) });
+    const rows = isWorker
+      ? // A worker matching by owner name would reveal who a car belongs to;
+        // the floor searches plates and bays, nothing else.
+        db
+          .prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE car_number LIKE ? OR bay LIKE ? ORDER BY car_number LIMIT 20`)
+          .all(like, like)
+      : db
+          .prepare(
+            `SELECT ${CUSTOMER_COLS} FROM customers
+             WHERE name LIKE ? OR phone LIKE ? OR car_number LIKE ? OR bay LIKE ?
+             ORDER BY updated_at DESC LIMIT 20`,
+          )
+          .all(like, like, like, like);
+    return res.json({ customers: mask(rows as Record<string, unknown>[]) });
   }
   const all = req.query.all === '1';
   const rows = db

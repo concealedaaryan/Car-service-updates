@@ -709,3 +709,75 @@ test('importing a filled Excel brings in customers and their cars', async () => 
     403,
   );
 });
+
+test('the floor types a plate by hand: temp cars save, owner details stay hidden', async () => {
+  const workerToken = (
+    await call('POST', '/api/auth/login', { phone: '9876510003', pin: '2222' }, { token: null })
+  ).data.token;
+  const services = (await call('GET', '/api/services', undefined, { token: workerToken })).data.services;
+  const waterless = services.find((service) => service.code === 'waterless');
+
+  // A temp plate nobody has on file: the job and photo save, no WhatsApp yet.
+  const first = await call(
+    'POST',
+    '/api/jobs',
+    { manualCar: { carNumber: 'TEMP 01', bay: 'B1-C204' }, serviceId: waterless.id, photo: PIXEL_PNG },
+    { token: workerToken },
+  );
+  assert.equal(first.status, 201);
+  assert.equal(first.data.customer.carNumber, 'TEMP 01');
+  assert.equal(first.data.message, null);
+  assert.match(first.data.warning, /no phone number saved yet/i);
+  assert.ok(!('phone' in first.data.customer), 'no phone reaches the floor');
+  assert.ok(!('name' in first.data.customer), 'no name reaches the floor');
+  assert.ok(!('notes' in first.data.customer), 'no notes reach the floor');
+  const createdId = first.data.customer.id;
+
+  // The same plate typed again (any case) attaches to the same car.
+  const again = await call(
+    'POST',
+    '/api/jobs',
+    { manualCar: { carNumber: 'temp 01' }, serviceId: waterless.id },
+    { token: workerToken },
+  );
+  assert.equal(again.status, 201);
+  assert.equal(again.data.customer.id, createdId);
+  assert.ok(!('phone' in again.data.customer));
+
+  // A hand-typed plate that IS on file rings back as that real car.
+  const known = await call(
+    'POST',
+    '/api/jobs',
+    { manualCar: { carNumber: 'ka03ef9012' }, serviceId: waterless.id },
+    { token: workerToken },
+  );
+  assert.equal(known.status, 201);
+  assert.equal(known.data.message.state, 'sent');
+  assert.ok(!('phone' in known.data.customer));
+  assert.ok(!('phone' in known.data.message), 'even the message row hides the number from the floor');
+  assert.ok(!('toName' in known.data.message), 'and the recipient name hides too');
+
+  // The owner reads back exactly one hand-added car, with the full record.
+  const ownerList = await call('GET', '/api/customers?q=TEMP 01');
+  assert.equal(ownerList.status, 200);
+  assert.equal(ownerList.data.customers.length, 1);
+  assert.equal(ownerList.data.customers[0].id, createdId);
+
+  // Worker search works on plates entirely — a name finds nothing.
+  const byName = await call('GET', '/api/customers?q=Counted car', undefined, { token: workerToken });
+  assert.equal(byName.status, 200);
+  assert.equal(byName.data.customers.length, 0);
+  const byPlate = await call('GET', '/api/customers?q=KA03EF9012', undefined, { token: workerToken });
+  assert.equal(byPlate.status, 200);
+  assert.equal(byPlate.data.customers.length, 1);
+
+  // Bay listings for the floor carry plates only — no name, phone or notes.
+  const bayCars = await call('GET', '/api/customers?bay=Bay 3', undefined, { token: workerToken });
+  assert.equal(bayCars.status, 200);
+  assert.ok(bayCars.data.customers.length > 0);
+  for (const car of bayCars.data.customers) {
+    assert.ok(!('name' in car), 'name hidden');
+    assert.ok(!('phone' in car), 'phone hidden');
+    assert.ok(!('notes' in car), 'notes hidden');
+  }
+});

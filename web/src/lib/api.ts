@@ -89,7 +89,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export interface CreateJobPayload {
-  customerId: number;
+  /** The car on file — absent when the worker typed a plate by hand. */
+  customerId?: number;
+  /** A plate typed by hand (temp plate or a car not on file): plate + bay. */
+  manualCar?: { carNumber: string; bay?: string | null };
   /** One visit can carry several services — the server batches and sends ONE message. */
   services?: { serviceId: number; customLabel?: string | null }[];
   worker?: string;

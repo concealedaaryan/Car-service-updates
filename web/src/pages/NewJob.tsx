@@ -26,6 +26,7 @@ import {
   Reveal,
   RowArrow,
   Section,
+  Sheet,
   Spinner,
   StatusChip,
   ZoneHead,
@@ -78,6 +79,9 @@ export default function NewJob() {
   const [selectedBay, setSelectedBay] = useState<string | null>(null);
   const [bayCars, setBayCars] = useState<Customer[]>([]);
   const [bayCarsLoading, setBayCarsLoading] = useState(false);
+  const [carPickOpen, setCarPickOpen] = useState(false);
+  const [carPickError, setCarPickError] = useState<string | null>(null);
+  const [manualPlate, setManualPlate] = useState('');
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Customer[]>([]);
@@ -175,17 +179,50 @@ export default function NewJob() {
     }
   };
 
+  /** Load the flat's plates and show them in the popup — always, even for one car. */
   const pickBay = async (bay: string) => {
     setSelectedBay(bay);
     setBayCarsLoading(true);
+    setCarPickError(null);
+    setManualPlate('');
     try {
       const found = await api.customersByBay(bay);
       setBayCars(found.customers);
     } catch {
       setBayCars([]);
+      setCarPickError('Could not load the plates — check the connection and try again.');
     } finally {
       setBayCarsLoading(false);
+      setCarPickOpen(true);
     }
+  };
+
+  /** Change / no-pick: the popup reopens for the same flat. */
+  const reopenCarPick = () => {
+    if (!selectedBay) return;
+    void pickBay(selectedBay);
+  };
+
+  /** A plate typed by hand: a temp plate, or the customer's other car. */
+  const plateOk = manualPlate.trim().length >= 3;
+  const addManualCar = () => {
+    const plate = manualPlate.trim().replace(/\s+/g, ' ');
+    if (!plateOk || !plate) return;
+    setCustomer({
+      id: 0,
+      name: null,
+      carNumber: plate.toUpperCase(),
+      bay: selectedBay,
+      whatsappOptIn: 1,
+      notes: null,
+      packageName: null,
+      packageCleans: null,
+      createdAt: '',
+      updatedAt: '',
+    });
+    pressFeedback();
+    setCarPickOpen(false);
+    setManualPlate('');
   };
 
   const customService = activeServices.find((service) => service.code === null);
@@ -234,7 +271,8 @@ export default function NewJob() {
     if (!customer || picks.length === 0) return;
     setSubmitting(true);
     const payload: CreateJobPayload = {
-      customerId: customer.id,
+      customerId: customer.id > 0 ? customer.id : undefined,
+      manualCar: customer.id === 0 ? { carNumber: customer.carNumber, bay: selectedBay ?? customer.bay } : undefined,
       services: picks.map((pick) => ({ serviceId: pick.serviceId, customLabel: pick.label ?? null })),
       worker: isWorker ? user?.name : worker.trim() || undefined,
       photo,
@@ -280,6 +318,9 @@ export default function NewJob() {
     setBayQuery('');
     setSelectedBay(null);
     setBayCars([]);
+    setCarPickOpen(false);
+    setCarPickError(null);
+    setManualPlate('');
     setQuery('');
     setResults([]);
     setCustomer(null);
@@ -363,7 +404,7 @@ export default function NewJob() {
           <Section
             hue="teal"
             title={
-              whatsapp?.mode === 'live' && result.customer.phone
+              whatsapp?.mode === 'live' && result.customer.phone && !isWorker
                 ? `Sent to ${prettyPhone(result.customer.phone)}`
                 : 'What the customer receives'
             }
@@ -530,18 +571,18 @@ export default function NewJob() {
               <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[1rem] bg-[var(--hue)] text-white shadow-[0_14px_26px_-20px_rgba(11,18,32,0.8)]">
                 <Car size={20} />
               </span>
-              <div className="min-w-0 flex-1">
-                <p className="font-mono text-[16px] font-extrabold tracking-[0.02em] text-[#0b1220]">
-                  {carPlate(customer.carNumber)}
-                </p>
-                <p className="truncate text-[12px] text-[#4a5468]">
-                  {customer.name ? `${customer.name} · ` : ''}
-                  {customer.bay ?? 'Bay not set'}
-                </p>
-              </div>
-              <button type="button" onClick={() => setCustomer(null)} className="btn btn-hue btn-sm shrink-0">
-                Change
-              </button>
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono text-[16px] font-extrabold tracking-[0.02em] text-[#0b1220]">
+                    {carPlate(customer.carNumber)}
+                  </p>
+                  <p className="truncate text-[12px] text-[#4a5468]">
+                    {selectedBay ?? customer.bay ?? 'Bay not set'}
+                    {!isWorker && customer.name ? ` · ${customer.name}` : ''}
+                  </p>
+                </div>
+                <button type="button" onClick={reopenCarPick} className="btn btn-hue btn-sm shrink-0">
+                  Change
+                </button>
             </div>
           </div>
         ) : pickMode === 'search' ? (
@@ -557,7 +598,7 @@ export default function NewJob() {
                   id="customer-search"
                   data-testid="customer-search"
                   className="input pl-10"
-                  placeholder="Car number, bay, name or phone"
+                  placeholder={isWorker ? 'Car number or flat' : 'Car number, bay, name or phone'}
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   autoCapitalize="characters"
@@ -591,8 +632,8 @@ export default function NewJob() {
                         {carPlate(item.carNumber)}
                       </span>
                       <span className="block truncate text-[12px] text-[#4a5468]">
-                        {item.name ? `${item.name} · ` : ''}
                         {item.bay ?? 'Bay not set'}
+                        {!isWorker && item.name ? ` · ${item.name}` : ''}
                       </span>
                     </span>
                     <RowArrow />
@@ -636,44 +677,23 @@ export default function NewJob() {
           </>
         ) : selectedBay !== null ? (
           <>
-            <div className="panel hairline rows-in">
-              <div className="flex items-center justify-between gap-2 px-4 pt-3">
-                <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-[var(--hue)]">{selectedBay}</p>
-                <p className="font-mono text-[11px] font-semibold text-[#4a5468]">
-                  {bayCarsLoading ? '…' : `${bayCars.length} ${bayCars.length === 1 ? 'car' : 'cars'}`}
-                </p>
-              </div>
-              {bayCarsLoading ? (
-                <div className="p-6 text-center">
-                  <Spinner className="text-[#4a5468]" />
-                </div>
-              ) : bayCars.length === 0 ? (
-                <p className="px-4 pb-3 pt-1 text-[13px] text-[#4a5468]">
-                  No cars recorded in {selectedBay} yet.
-                </p>
-              ) : (
-                bayCars.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid="customer-option"
-                    onClick={() => setCustomer(item)}
-                    className="group flex w-full items-center gap-3 px-4 py-3 text-left transition duration-200 [transition-timing-function:var(--ease-out)] hover:bg-[rgba(11,18,32,0.02)] active:bg-[rgba(11,18,32,0.05)]"
-                  >
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[0.9rem] bg-[var(--hue-tint)] text-[var(--hue)]">
-                      <Car size={17} strokeWidth={1.8} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block font-mono text-[15px] font-extrabold tracking-wide text-[#0b1220]">
-                        {carPlate(item.carNumber)}
-                      </span>
-                      <span className="block truncate text-[12px] text-[#4a5468]">{item.name ?? ' '}</span>
-                    </span>
-                    <RowArrow />
-                  </button>
-                ))
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={reopenCarPick}
+              data-testid="reopen-car-pick"
+              className="panel group flex w-full items-center gap-3 px-4 py-4 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] hover:bg-[rgba(11,18,32,0.02)] active:scale-[0.985]"
+            >
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[0.9rem] bg-[var(--hue-tint)] text-[var(--hue)]">
+                <Car size={17} strokeWidth={1.8} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[14px] font-extrabold text-[#0b1220]">Pick the car in {selectedBay}</span>
+                <span className="block text-[12px] text-[#4a5468]">
+                  {bayCarsLoading ? 'Loading…' : `${bayCars.length} ${bayCars.length === 1 ? 'plate' : 'plates'} on file — tap to choose`}
+                </span>
+              </span>
+              <RowArrow />
+            </button>
 
             <button
               type="button"
@@ -687,7 +707,7 @@ export default function NewJob() {
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
                 <MapPin size={17} />
               </span>
-              <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Different bay</span>
+              <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Different flat</span>
               <RowArrow />
             </button>
 
@@ -1003,6 +1023,86 @@ export default function NewJob() {
         ) : null}
         <div className="relative">{submitBlock}</div>
       </div>
+
+      {/* the flat's plates, in a popup — tap one, or type a plate by hand */}
+      <Sheet
+        open={carPickOpen && selectedBay !== null}
+        onClose={() => setCarPickOpen(false)}
+        title={selectedBay ?? ''}
+      >
+        <div className="space-y-2.5" data-testid="car-pick-sheet">
+          <p className="px-1 text-[12px] font-semibold text-[#4a5468]">
+            {bayCarsLoading ? 'Loading the plates…' : `${bayCars.length} ${bayCars.length === 1 ? 'plate' : 'plates'} parked in this flat`}
+          </p>
+
+          {bayCarsLoading ? (
+            <div className="panel p-6 text-center">
+              <Spinner className="text-[#4a5468]" />
+            </div>
+          ) : bayCars.length > 0 ? (
+            <div className="panel hairline rows-in">
+              {bayCars.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid="customer-option"
+                  onClick={() => {
+                    setCustomer(item);
+                    pressFeedback();
+                    setCarPickOpen(false);
+                  }}
+                  className="group flex w-full items-center gap-3 px-4 py-3.5 text-left transition duration-200 [transition-timing-function:var(--ease-out)] hover:bg-[rgba(11,18,32,0.02)] active:bg-[rgba(11,18,32,0.05)]"
+                >
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[0.95rem] bg-[var(--hue-tint)] text-[var(--hue)]">
+                    <Car size={18} strokeWidth={1.8} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-mono text-[16px] font-extrabold tracking-wide text-[#0b1220]">
+                      {carPlate(item.carNumber)}
+                    </span>
+                    {!isWorker && item.name ? (
+                      <span className="block truncate text-[12px] text-[#4a5468]">{item.name}</span>
+                    ) : null}
+                  </span>
+                  <RowArrow />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="px-1 text-[13px] text-[#4a5468]">
+              No plates on file in this flat yet{carPickError ? ' — ' + carPickError : '. Type the plate below to continue.'}
+            </p>
+          )}
+
+          {!bayCarsLoading ? (
+            <div className="panel px-3.5 py-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--hue)]">Car not here?</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-[#4a5468]">
+                For a temp plate, or the customer's other car that is not on the list.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <input
+                  data-testid="manual-plate-input"
+                  className="input font-mono uppercase"
+                  placeholder="Type the plate, e.g. TN09TQ 1234"
+                  value={manualPlate}
+                  onChange={(event) => setManualPlate(event.target.value.toUpperCase())}
+                  autoCapitalize="characters"
+                  inputMode="text"
+                />
+                <Button size="sm" variant="secondary" onClick={addManualCar} disabled={!plateOk} data-testid="manual-plate-add">
+                  Use this car
+                </Button>
+              </div>
+              {plateOk ? (
+                <p className="mt-1.5 text-[11px] text-[#4a5468]">
+                  Saves without a WhatsApp message until the owner adds that car's number.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </Sheet>
 
       <CustomerSheet
         open={sheetOpen}

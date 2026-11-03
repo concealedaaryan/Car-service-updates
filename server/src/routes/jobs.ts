@@ -202,18 +202,55 @@ router.get('/:id', (req, res) => {
 
 /**
  * POST /api/jobs
- * Body: { customerId, services: [{ serviceId, customLabel? }], worker?, photo? }
+ * Body: { customerId?, manualCar?: { carNumber, bay? }, services: [{ serviceId, customLabel? }], worker?, photo?, bay? }
  * One visit can carry several services — one job row each (the counters stay
  * per service), shared photo, and ONE WhatsApp message listing them all.
  * The old single-service body { customerId, serviceId } still works.
+ * manualCar lets the floor record a plate that is not on file (a temp plate or
+ * the customer's other car): the car row is created from plate + bay alone,
+ * and the update saves without WhatsApp until the owner adds a number.
  */
 router.post('/', async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
 
-  const customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(Number(body.customerId)) as
-    | { id: number; name: string | null; phone: string; carNumber: string; bay: string | null; whatsappOptIn: number }
-    | undefined;
+  type CarRow = { id: number; name: string | null; phone: string; carNumber: string; bay: string | null; whatsappOptIn: number };
+  let customer: CarRow | undefined;
+  const manual = body.manualCar as Record<string, unknown> | undefined;
+
+  if (manual && !body.customerId) {
+    const plate = String(manual.carNumber ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (plate.length < 3) return res.status(400).json({ error: 'Type the number plate — at least 3 characters.' });
+    // The plate may already be on file under any spelling; then it is that car.
+    customer = db.prepare('SELECT id, name, phone, car_number AS carNumber, bay, whatsapp_opt_in AS whatsappOptIn FROM customers WHERE UPPER(car_number) = ?').get(plate) as CarRow | undefined;
+    if (!customer) {
+      const bay = String(manual.bay ?? body.bay ?? '').trim() || null;
+      const info = db
+        .prepare(
+          `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes)
+           VALUES (NULL, '', ?, ?, 1, 'Car added from the floor — no owner details yet.')`,
+        )
+        .run(plate, bay);
+      customer = db
+        .prepare(`SELECT id, name, phone, car_number AS carNumber, bay, whatsapp_opt_in AS whatsappOptIn FROM customers WHERE id = ?`)
+        .get(Number(info.lastInsertRowid)) as CarRow;
+    }
+  } else {
+    customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(Number(body.customerId)) as CarRow | undefined;
+  }
   if (!customer) return res.status(400).json({ error: 'Choose a customer first' });
+
+  // The floor never receives the owner's details back, whatever this job carries.
+  const safeCustomer = (): Record<string, unknown> => {
+    if (req.user?.role !== 'worker') return customer as unknown as Record<string, unknown>;
+    const { phone: _phone, name: _name, notes: _notes, ...rest } = customer as unknown as Record<string, unknown>;
+    return rest;
+  };
+  // Message rows carry the recipient's number and name — same rule.
+  const safeMessage = (row: unknown): unknown => {
+    if (req.user?.role !== 'worker' || !row) return row;
+    const { phone: _phone, toName: _toName, ...rest } = row as Record<string, unknown>;
+    return rest;
+  };
 
   // Resolve what was done: a list of services, or the legacy single one.
   const picked: { service: { id: number; name: string; code: string | null }; name: string }[] = [];
@@ -282,16 +319,20 @@ router.post('/', async (req, res) => {
     }
   }
 
-  // Respect the customer's choice — they may have asked not to be messaged.
-  if (!customer.whatsappOptIn) {
+  // No message when the customer opted out — or when there is no number to
+  // send to at all (a hand-typed plate waiting for the owner to add one).
+  if (!customer.whatsappOptIn || !String(customer.phone ?? '').replace(/\D/g, '')) {
+    const warning = customer.whatsappOptIn
+      ? `${customer.carNumber} has no phone number saved yet, so no WhatsApp was sent. The owner will add it in Customers — this update and its photo are saved.`
+      : `${customer.name ?? 'This customer'} is marked as "no WhatsApp messages", so no message was sent. The photo was still saved.`;
     return res.status(201).json({
       jobs: jobIds.map((id) => db.prepare(`${LIST_SELECT} WHERE j.id = ?`).get(id)),
       job: db.prepare(`${LIST_SELECT} WHERE j.id = ?`).get(firstJobId),
-      customer,
+      customer: safeCustomer(),
       service: { id: picked[0].service.id, name: picked[0].name, code: picked[0].service.code },
       services: picked.map((p) => p.name),
       message: null,
-      warning: `${customer.name ?? 'This customer'} is marked as "no WhatsApp messages", so no message was sent. The photo was still saved.`,
+      warning,
     });
   }
 
@@ -314,10 +355,10 @@ router.post('/', async (req, res) => {
   res.status(201).json({
     jobs,
     job: jobs[0] ?? null,
-    customer,
+    customer: safeCustomer(),
     service: { id: picked[0].service.id, name: picked[0].name, code: picked[0].service.code },
     services: picked.map((p) => p.name),
-    message,
+    message: safeMessage(message),
     warning: null,
   });
 });
