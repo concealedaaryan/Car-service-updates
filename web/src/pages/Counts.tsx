@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Car, ChevronLeft, ChevronRight, Search } from '../components/icons';
 import { PageHeader, RowArrow, Spinner, ZoneHead } from '../components/ui';
+import { useAuth } from '../context/AuthContext';
 import { api } from '../lib/api';
 import type { CountsSheet, Customer } from '../lib/types';
+import DatabaseLedger from './DatabaseLedger';
 
 function currentMonth(): string {
   const now = new Date();
@@ -28,9 +30,17 @@ function daysInMonth(month: string): number {
 /**
  * The package spreadsheet: one car, one month. Rows are the counted services
  * (plus any Custom labels used), columns are the days — every sent update
- * adds its own day automatically, so the floor never types dates.
+ * adds its own day automatically, so the floor never types dates. The owner
+ * can switch to the Database view: every customer on one page, book-style.
  */
 export default function Counts() {
+  const { user } = useAuth();
+  const isOwner = user?.role === 'admin';
+
+  // The owner starts in the Database view; the floor always sees the car sheet.
+  const [view, setView] = useState<'book' | 'car' | null>(null);
+  const activeView = view ?? (isOwner ? 'book' : 'car');
+
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Customer[]>([]);
   const [searching, setSearching] = useState(false);
@@ -94,7 +104,37 @@ export default function Counts() {
     <div className="stack">
       <PageHeader eyebrow="Packages" title="Wash counts" />
 
-      {customer ? (
+      {/* The owner's two ways to look at the same book: the whole floor, or one car. */}
+      {isOwner ? (
+        <div className="zone" data-hue="emerald">
+          <div className="panel flex gap-1 p-1.5">
+            <button
+              type="button"
+              onClick={() => setView('book')}
+              className={`hit flex-1 rounded-[0.9rem] px-3 py-2 text-[13px] font-bold transition-all duration-200 ${
+                activeView === 'book' ? 'bg-[#0b1220] text-white' : 'text-[#4a5468] hover:bg-[rgba(11,18,32,0.04)]'
+              }`}
+              data-testid="counts-view-book"
+            >
+              Database
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('car')}
+              className={`hit flex-1 rounded-[0.9rem] px-3 py-2 text-[13px] font-bold transition-all duration-200 ${
+                activeView === 'car' ? 'bg-[#0b1220] text-white' : 'text-[#4a5468] hover:bg-[rgba(11,18,32,0.04)]'
+              }`}
+              data-testid="counts-view-car"
+            >
+              One car
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {isOwner && activeView === 'book' ? (
+        <DatabaseLedger />
+      ) : customer ? (
         <>
           <section className="zone" data-hue="blue">
             <div className="panel">
@@ -216,6 +256,7 @@ export default function Counts() {
                   {sheet.package?.cleans ? (
                     <>
                       <p className="text-[16px] font-extrabold tracking-[-0.01em] text-[#0b1220]">
+                        {sheet.package.label ? `${sheet.package.label} · ` : ''}
                         {sheet.package.name ?? 'Package'}
                       </p>
                       <p className="mt-0.5 font-mono text-[13px] font-semibold text-[#4a5468]">
@@ -224,6 +265,34 @@ export default function Counts() {
                           {sheet.remaining} left this month
                         </span>
                       </p>
+                      {sheet.limits && sheet.remainingByService ? (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {Object.entries(sheet.remainingByService).map(([service, left]) => {
+                            const limit = sheet.limits?.[service] ?? 0;
+                            if (!limit) return null;
+                            return (
+                              <span
+                                key={service}
+                                className="rounded-full bg-[rgba(11,18,32,0.05)] px-2.5 py-1 font-mono text-[11px] font-bold text-[#0b1220]"
+                              >
+                                {service === 'waterless'
+                                  ? 'Waterless'
+                                  : service === 'interior'
+                                    ? 'Interior'
+                                    : service === 'foam'
+                                      ? 'Foam'
+                                      : service}{' '}
+                                {left} left / {limit}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                      {sheet.package.description ? (
+                        <p className="mt-2 text-[12px] leading-relaxed text-[#4a5468]">
+                          {sheet.package.description}
+                        </p>
+                      ) : null}
                     </>
                   ) : (
                     <>

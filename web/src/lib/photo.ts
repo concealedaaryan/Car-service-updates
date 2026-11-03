@@ -23,6 +23,11 @@ export async function compressImage(file: File, maxDimension = 1280, quality = 0
   }
 }
 
+/** Higher fidelity for screenshots — text on lists must stay readable. */
+export function compressScreenshot(file: File): Promise<string> {
+  return compressImage(file, 1440, 0.85);
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();

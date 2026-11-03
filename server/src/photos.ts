@@ -72,3 +72,22 @@ export function deletePhoto(publicPath: string | null | undefined) {
     // best effort — an orphaned file is harmless
   }
 }
+
+/**
+ * The owner's monthly sheet screenshots use the same data-URL pipeline as job
+ * photos, just with sheet-style names. Expects the ower's compressed image.
+ */
+export function saveSheetFromDataUrl(dataUrl: string, serviceType: string): string {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+  if (!match) throw new PhotoError('That image could not be read. Pick it again.');
+  const mime = match[1].toLowerCase();
+  const ext = MIME_EXT[mime];
+  if (!ext) throw new PhotoError(`Unsupported image type (${mime}). Use a JPEG, PNG or WebP screenshot.`);
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  if (buffer.length === 0) throw new PhotoError('The image is empty.');
+  if (buffer.length > MAX_BYTES) throw new PhotoError('The image is larger than 15 MB. Compress it first.');
+  const safeType = serviceType.toLowerCase().replace(/[^a-z0-9-]/g, '') || 'sheet';
+  const filename = `sheet-${safeType}-${Date.now()}.${ext}`;
+  fs.writeFileSync(path.join(uploadsDir(), filename), buffer);
+  return `/uploads/${filename}`;
+}

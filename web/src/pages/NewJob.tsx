@@ -13,6 +13,7 @@ import {
   Send,
   TriangleAlert,
   ArrowRight,
+  X,
 } from '../components/icons';
 import CustomerSheet from '../components/CustomerSheet';
 import WhatsappBubble from '../components/WhatsappBubble';
@@ -33,19 +34,32 @@ import { pressFeedback, successFeedback, warningFeedback } from '../lib/haptics'
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { ApiError, api, type CreateJobPayload } from '../lib/api';
+import { ApiError, api, mediaUrl, type CreateJobPayload } from '../lib/api';
 import { carPlate, initials, prettyPhone } from '../lib/format';
 import { compressImage, dataUrlBytes, formatBytes } from '../lib/photo';
 import { queueJob } from '../lib/queue';
-import type { Bay, CreateJobResult, Customer } from '../lib/types';
+import type { Bay, CreateJobResult, Customer, SheetRow } from '../lib/types';
 
-const STEPS = ['Photo', 'Bay & car', 'Service'];
+const STEPS = ['Flat & car', 'Service', 'Photo'];
+
+/** A picked service: the tile id, and (for Custom) what it was typed as. */
+interface ServicePick {
+  serviceId: number;
+  /** Only for the Custom tile — the name it becomes in the message. */
+  label?: string;
+}
+
+const SHEET_TITLES: Record<string, string> = {
+  waterless: 'Waterless list',
+  interior: 'Interior list',
+  foam: 'Foam list',
+};
 
 /**
- * The worker flow: take the after-service photo → type the bay number and pick
- * the car from that bay → pick the service → send. One step expands at a time;
- * finished steps fold away to a summary line. The bay in the customer book is
- * kept current by the pick, and phone numbers never reach the floor.
+ * The worker flow: type the flat/bay → pick the car from its plates → tick
+ * every service done (several at once is normal) → take the photo → send.
+ * One step expands at a time; finished steps fold to a summary line. The bay
+ * pick keeps the customer book current, and phone numbers never reach the floor.
  */
 export default function NewJob() {
   const { activeServices, setServices, whatsapp } = useApp();
@@ -57,10 +71,6 @@ export default function NewJob() {
   const isWorker = user?.role === 'worker';
 
   const [pickMode, setPickMode] = useState<'bays' | 'search'>('bays');
-
-  const [photo, setPhoto] = useState<string | null>(null);
-  const [photoBusy, setPhotoBusy] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const [bays, setBays] = useState<Bay[]>([]);
   const [baysLoading, setBaysLoading] = useState(false);
@@ -76,9 +86,15 @@ export default function NewJob() {
 
   const [sheetOpen, setSheetOpen] = useState(false);
 
-  const [serviceId, setServiceId] = useState<number | ''>('');
-  const [customLabel, setCustomLabel] = useState('');
+  // Multi-service picks: one visit often carries two or three services at once.
+  const [picks, setPicks] = useState<ServicePick[]>([]);
   const [worker, setWorker] = useState(() => localStorage.getItem('dsu.worker') ?? '');
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const [sheets, setSheets] = useState<SheetRow[]>([]);
+
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<CreateJobResult | null>(null);
   const [queuedOffline, setQueuedOffline] = useState(false);
@@ -96,9 +112,17 @@ export default function NewJob() {
   useEffect(() => {
     api
       .services()
-      .then((result) => setServices(result.services))
+      .then((found) => setServices(found.services))
       .catch(() => undefined);
   }, [setServices]);
+
+  // The day's screenshot lists — the floor reads these as the monthly plan.
+  useEffect(() => {
+    api
+      .sheets()
+      .then((found) => setSheets(found.sheets))
+      .catch(() =>undefined);
+  }, []);
 
   // The bay list for the picker — small, so load it once.
   useEffect(() => {
@@ -164,22 +188,59 @@ export default function NewJob() {
     }
   };
 
-  const chosenService = activeServices.find((service) => service.id === Number(serviceId));
-  const isCustom = chosenService?.code === null;
+  const customService = activeServices.find((service) => service.code === null);
+
+  // ------------------------------------------------------------------ picks
+  const togglePick = (serviceId: number) => {
+    setPicks((current) =>
+      current.some((pick) => pick.serviceId === serviceId)
+        ? current.filter((pick) => pick.serviceId !== serviceId)
+        : [...current, { serviceId }],
+    );
+  };
+
+  /** Custom toggles on even before its name is typed — that is what asks for it. */
+  const toggleCustom = () => {
+    if (!customService) return;
+    setPicks((current) =>
+      current.some((pick) => pick.serviceId === customService.id)
+        ? current.filter((pick) => pick.serviceId !== customService.id)
+        : [...current, { serviceId: customService.id, label: '' }],
+    );
+  };
+
+  const setCustomLabelFor = (serviceId: number, label: string) => {
+    setPicks((current) => {
+      const rest = current.filter((pick) => pick.serviceId !== serviceId);
+      return label.trim() ? [...rest, { serviceId, label: label.trim() }] : rest;
+    });
+  };
+
+  const customPicked = customService ? picks.some((pick) => pick.serviceId === customService.id) : false;
+  const customLabelDraft = customPicked ? (picks.find((pick) => pick.serviceId === customService?.id)?.label ?? '') : '';
+
+  const pickNames = picks
+    .map((pick) => {
+      const service = activeServices.find((s) => s.id === pick.serviceId);
+      return service ? (pick.label ?? service.name) : '';
+    })
+    .filter(Boolean);
+
+  const needsCustomLabel = Boolean(customPicked && !customLabelDraft.trim());
+  const canSubmit = Boolean(customer && photo && picks.length > 0 && !needsCustomLabel);
+  const stepIndex = !customer ? 0 : picks.length === 0 || needsCustomLabel ? 1 : 2;
 
   const submit = async () => {
-    if (!customer || serviceId === '' || !chosenService) return;
+    if (!customer || picks.length === 0) return;
     setSubmitting(true);
-    const label = isCustom ? customLabel.trim() : '';
-    const serviceName = label || chosenService.name;
     const payload: CreateJobPayload = {
       customerId: customer.id,
-      serviceId: Number(serviceId),
+      services: picks.map((pick) => ({ serviceId: pick.serviceId, customLabel: pick.label ?? null })),
       worker: isWorker ? user?.name : worker.trim() || undefined,
       photo,
       bay: selectedBay ?? customer.bay,
-      customLabel: isCustom ? label : null,
     };
+    const serviceName = pickNames.join(' + ');
 
     try {
       const response = await api.createJob(payload);
@@ -215,7 +276,6 @@ export default function NewJob() {
     setResult(null);
     setQueuedOffline(false);
     setPickMode('bays');
-    setPhoto(null);
     setBays([]);
     setBayQuery('');
     setSelectedBay(null);
@@ -223,8 +283,8 @@ export default function NewJob() {
     setQuery('');
     setResults([]);
     setCustomer(null);
-    setServiceId('');
-    setCustomLabel('');
+    setPicks([]);
+    setPhoto(null);
     api
       .bays()
       .then((found) => setBays(found.bays))
@@ -251,7 +311,7 @@ export default function NewJob() {
     const trouble = failed || result.warning;
     // The band carries the outcome: delivered is closed, a problem needs a person.
     const outcomeHue = failed ? 'rose' : trouble ? 'amber' : 'emerald';
-    const doneServiceName = result.job.customLabel ?? result.service.name;
+    const doneNames = result.services.join(' + ') || result.jobs[0]?.serviceName || result.job.customLabel || result.service.name;
     return (
       <div className="stack" data-testid="update-done">
         <Reveal>
@@ -268,7 +328,7 @@ export default function NewJob() {
                   {trouble ? 'Job saved' : 'Update sent'}
                 </h1>
                 <p className="font-mono text-[14px] font-semibold text-[#4a5468]">
-                  {carPlate(result.customer.carNumber)} · {doneServiceName}
+                  {carPlate(result.customer.carNumber)} · {doneNames}
                 </p>
                 {result.job.worker ? (
                   <p className="text-[12px] text-[#4a5468]">Completed by {result.job.worker}</p>
@@ -372,16 +432,18 @@ export default function NewJob() {
   }
 
   // ---------------------------------------------------------------- form view
-  const needCustomLabel = Boolean(chosenService && chosenService.code === null && !customLabel.trim());
-  const canSubmit = Boolean(customer && photo && serviceId !== '' && !needCustomLabel);
-  const stepIndex = !photo ? 0 : !customer ? 1 : 2;
-
   const submitBlock = (
     <div className="space-y-2.5">
       <CTA
         tone="dark"
         label={isWorker ? 'Mark complete & send' : 'Send update to customer'}
-        hint={whatsapp?.mode === 'simulator' ? 'Recorded in the simulator' : 'Goes out on WhatsApp now'}
+        hint={
+          picks.length > 0
+            ? whatsapp?.mode === 'simulator'
+              ? 'Recorded in the simulator'
+              : 'One message, all services listed'
+            : undefined
+        }
         island={<Send size={18} />}
         onClick={submit}
         loading={submitting}
@@ -391,7 +453,7 @@ export default function NewJob() {
       <p className="px-2 text-center text-[11px] leading-relaxed text-[#4a5468]">
         {whatsapp?.mode === 'simulator'
           ? 'Simulator mode — the message is recorded in this app, nothing reaches the customer yet.'
-          : 'The customer gets a WhatsApp message with their car number, bay and this service.'}
+          : 'The customer gets ONE WhatsApp message listing every service, with the photo attached.'}
       </p>
     </div>
   );
@@ -400,7 +462,10 @@ export default function NewJob() {
     <div className="stack">
       {/* opener + progress rail */}
       <div>
-        <PageHeader eyebrow={isWorker ? 'Floor' : 'Owner'} title={isWorker ? 'Complete a service' : 'New service update'} />
+        <PageHeader
+          eyebrow={isWorker ? 'Floor' : 'Owner'}
+          title={isWorker ? 'Complete a service' : 'New service update'}
+        />
         <div className="zone mt-4" data-hue="teal">
           <div className="panel px-3.5 py-3">
             <div className="flex items-center gap-2">
@@ -426,231 +491,301 @@ export default function NewJob() {
         </div>
       </div>
 
-      {/* 1 — the photo always comes first */}
-      <section className="zone" data-hue="amber">
-        <ZoneHead title="After-service photo" />
+      {/* the day's lists: read before working — the owner uploads these */}
+      {sheets.length > 0 ? (
+        <section className="zone" data-hue="blue">
+          <ZoneHead title="This month's lists" meta="tap to read" />
+          <div className="grid grid-cols-3 gap-2">
+            {sheets.map((sheet) => (
+              <a
+                key={sheet.id}
+                href={mediaUrl(sheet.path)}
+                target="_blank"
+                rel="noreferrer"
+                className="panel overflow-hidden"
+                data-testid={`sheet-tile-${sheet.serviceType}`}
+              >
+                <img
+                  src={mediaUrl(sheet.path)}
+                  alt={SHEET_TITLES[sheet.serviceType] ?? sheet.serviceType}
+                  className="h-28 w-full object-cover object-top"
+                  loading="lazy"
+                />
+                <p className="truncate px-2 py-1.5 text-[11px] font-bold text-[#0b1220]">
+                  {SHEET_TITLES[sheet.serviceType] ?? sheet.serviceType}
+                </p>
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
-        <input
-          ref={fileRef}
-          id="photo-input"
-          data-testid="photo-input"
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="sr-only"
-          onChange={(event) => void onPickPhoto(event.target.files?.[0])}
-        />
+      {/* 1 — bay + car, always first now */}
+      <section className="zone" data-hue="blue">
+        <ZoneHead title="Which car?" />
 
-        {photo ? (
-          <div className="panel overflow-hidden">
-            <img
-              src={photo}
-              alt="After service"
-              data-testid="photo-preview"
-              className="max-h-72 w-full object-cover"
-            />
-            <div className="flex items-center justify-between gap-2 px-3 py-2.5">
-              <span className="font-mono text-[11px] font-semibold text-[#4a5468]">
-                {formatBytes(dataUrlBytes(photo))}
+        {customer ? (
+          <div className="panel" data-testid="selected-customer">
+            <div className="flex items-center gap-3 p-3">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[1rem] bg-[var(--hue)] text-white shadow-[0_14px_26px_-20px_rgba(11,18,32,0.8)]">
+                <Car size={20} />
               </span>
-              <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
-                <RefreshCw size={13} /> Retake
-              </Button>
+              <div className="min-w-0 flex-1">
+                <p className="font-mono text-[16px] font-extrabold tracking-[0.02em] text-[#0b1220]">
+                  {carPlate(customer.carNumber)}
+                </p>
+                <p className="truncate text-[12px] text-[#4a5468]">
+                  {customer.name ? `${customer.name} · ` : ''}
+                  {customer.bay ?? 'Bay not set'}
+                </p>
+              </div>
+              <button type="button" onClick={() => setCustomer(null)} className="btn btn-hue btn-sm shrink-0">
+                Change
+              </button>
             </div>
           </div>
-        ) : (
-        <button
-            type="button"
-            data-testid="photo-picker"
-            onClick={() => fileRef.current?.click()}
-            disabled={photoBusy}
-            className="panel w-full px-4 py-10 transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
-          >
-            <span className="flex flex-col items-center gap-3">
-              <span className="grid h-14 w-14 place-items-center rounded-full bg-[var(--hue)] text-white shadow-[0_18px_30px_-22px_rgba(11,18,32,0.8)]">
-                {photoBusy ? <Spinner size={22} className="text-white" /> : <Camera size={24} />}
-              </span>
-              <span className="text-[15px] font-extrabold tracking-[-0.01em] text-[#0b1220]">
-                {photoBusy ? 'Processing photo…' : 'Take the photo'}
-              </span>
-              <span className="text-[12px] text-[#4a5468]">Opens the camera · compressed before upload</span>
-            </span>
-          </button>
-        )}
-      </section>
-
-      {/* 2 — bay and car, once there is a photo */}
-      {photo ? (
-        <section className="zone" data-hue="blue">
-          <ZoneHead title="Which car?" />
-
-          {customer ? (
-            <div className="panel" data-testid="selected-customer">
-              <div className="flex items-center gap-3 p-3">
-                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[1rem] bg-[var(--hue)] text-white shadow-[0_14px_26px_-20px_rgba(11,18,32,0.8)]">
-                  <Car size={20} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="font-mono text-[16px] font-extrabold tracking-[0.02em] text-[#0b1220]">
-                    {carPlate(customer.carNumber)}
-                  </p>
-                  <p className="truncate text-[12px] text-[#4a5468]">
-                    {customer.name ? `${customer.name} · ` : ''}
-                    {customer.bay ?? 'Bay not set'}
-                  </p>
-                </div>
-                <button type="button" onClick={() => setCustomer(null)} className="btn btn-hue btn-sm shrink-0">
-                  Change
-                </button>
+        ) : pickMode === 'search' ? (
+          <>
+            <div className="panel p-2">
+              <div className="relative">
+                <Search
+                  size={17}
+                  strokeWidth={2}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4a5468]"
+                />
+                <input
+                  id="customer-search"
+                  data-testid="customer-search"
+                  className="input pl-10"
+                  placeholder="Car number, bay, name or phone"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  autoCapitalize="characters"
+                />
+                {searching ? (
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2">
+                    <Spinner size={16} className="text-[#4a5468]" />
+                  </span>
+                ) : null}
               </div>
             </div>
-          ) : pickMode === 'search' ? (
-            <>
-              <div className="panel p-2">
-                <div className="relative">
-                  <Search
-                    size={17}
-                    strokeWidth={2}
-                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4a5468]"
-                  />
-                  <input
-                    id="customer-search"
-                    data-testid="customer-search"
-                    className="input pl-10"
-                    placeholder="Car number, bay, name or phone"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    autoCapitalize="characters"
-                  />
-                  {searching ? (
-                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2">
-                      <Spinner size={16} className="text-[#4a5468]" />
+
+            {results.length > 0 ? (
+              <div className="panel hairline rows-in mt-2.5">
+                {results.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid="customer-option"
+                    onClick={() => {
+                      setCustomer(item);
+                      setSelectedBay(item.bay);
+                    }}
+                    className="group flex w-full items-center gap-3 px-4 py-3 text-left transition duration-200 [transition-timing-function:var(--ease-out)] hover:bg-[rgba(11,18,32,0.02)] active:bg-[rgba(11,18,32,0.05)]"
+                  >
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[0.9rem] bg-[var(--hue-tint)] text-[var(--hue)]">
+                      <Car size={17} strokeWidth={1.8} />
                     </span>
-                  ) : null}
-                </div>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-mono text-[15px] font-extrabold tracking-wide text-[#0b1220]">
+                        {carPlate(item.carNumber)}
+                      </span>
+                      <span className="block truncate text-[12px] text-[#4a5468]">
+                        {item.name ? `${item.name} · ` : ''}
+                        {item.bay ?? 'Bay not set'}
+                      </span>
+                    </span>
+                    <RowArrow />
+                  </button>
+                ))}
               </div>
+            ) : null}
 
-              {results.length > 0 ? (
-                <div className="panel hairline rows-in mt-2.5">
-                  {results.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-testid="customer-option"
-                      onClick={() => {
-                        setCustomer(item);
-                        setSelectedBay(item.bay);
-                      }}
-                      className="group flex w-full items-center gap-3 px-4 py-3 text-left transition duration-200 [transition-timing-function:var(--ease-out)] hover:bg-[rgba(11,18,32,0.02)] active:bg-[rgba(11,18,32,0.05)]"
-                    >
-                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[0.9rem] bg-[var(--hue-tint)] text-[var(--hue)]">
-                        <Car size={17} strokeWidth={1.8} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-mono text-[15px] font-extrabold tracking-wide text-[#0b1220]">
-                          {carPlate(item.carNumber)}
-                        </span>
-                        <span className="block truncate text-[12px] text-[#4a5468]">
-                          {item.name ? `${item.name} · ` : ''}
-                          {item.bay ?? 'Bay not set'}
-                        </span>
-                      </span>
-                      <RowArrow />
-                    </button>
-                  ))}
-                </div>
-              ) : null}
+            {query.trim() && !searching && results.length === 0 ? (
+              <p className="mt-2.5 px-1 text-[13px] text-[#4a5468]">
+                No match for “{query.trim()}”.{' '}
+                {isWorker ? 'Ask the owner to add this customer.' : 'Add the customer to continue.'}
+              </p>
+            ) : null}
 
-              {query.trim() && !searching && results.length === 0 ? (
-                <p className="mt-2.5 px-1 text-[13px] text-[#4a5468]">
-                  No match for “{query.trim()}”.{' '}
-                  {isWorker ? 'Ask the owner to add this customer.' : 'Add the customer to continue.'}
+            <button
+              type="button"
+              onClick={() => setPickMode('bays')}
+              className="panel group mt-2.5 flex w-full items-center gap-3 px-3 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
+            >
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
+                <MapPin size={17} />
+              </span>
+              <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Find the car by bay number instead</span>
+              <RowArrow />
+            </button>
+
+            {isWorker ? null : (
+              <button
+                type="button"
+                onClick={() => setSheetOpen(true)}
+                className="panel group mt-2.5 flex w-full items-center gap-3 px-3 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
+              >
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
+                  <Plus size={17} />
+                </span>
+                <span className="flex-1 text-[14px] font-bold text-[#0b1220]">New customer</span>
+                <RowArrow />
+              </button>
+            )}
+          </>
+        ) : selectedBay !== null ? (
+          <>
+            <div className="panel hairline rows-in">
+              <div className="flex items-center justify-between gap-2 px-4 pt-3">
+                <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-[var(--hue)]">{selectedBay}</p>
+                <p className="font-mono text-[11px] font-semibold text-[#4a5468]">
+                  {bayCarsLoading ? '…' : `${bayCars.length} ${bayCars.length === 1 ? 'car' : 'cars'}`}
                 </p>
-              ) : null}
-
-              <button
-                type="button"
-                onClick={() => setPickMode('bays')}
-                className="panel group mt-2.5 flex w-full items-center gap-3 px-3 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
-              >
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
-                  <MapPin size={17} />
-                </span>
-                <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Find the car by bay number instead</span>
-                <RowArrow />
-              </button>
-
-              {isWorker ? null : (
-                <button
-                  type="button"
-                  onClick={() => setSheetOpen(true)}
-                  className="panel group mt-2.5 flex w-full items-center gap-3 px-3 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
-                >
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
-                    <Plus size={17} />
-                  </span>
-                  <span className="flex-1 text-[14px] font-bold text-[#0b1220]">New customer</span>
-                  <RowArrow />
-                </button>
-              )}
-            </>
-          ) : selectedBay !== null ? (
-            <>
-              <div className="panel hairline rows-in">
-                <div className="flex items-center justify-between gap-2 px-4 pt-3">
-                  <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-[var(--hue)]">{selectedBay}</p>
-                  <p className="font-mono text-[11px] font-semibold text-[#4a5468]">
-                    {bayCarsLoading ? '…' : `${bayCars.length} ${bayCars.length === 1 ? 'car' : 'cars'}`}
-                  </p>
-                </div>
-                {bayCarsLoading ? (
-                  <div className="p-6 text-center">
-                    <Spinner className="text-[#4a5468]" />
-                  </div>
-                ) : bayCars.length === 0 ? (
-                  <p className="px-4 pb-3 pt-1 text-[13px] text-[#4a5468]">
-                    No cars recorded in {selectedBay} yet.
-                  </p>
-                ) : (
-                  bayCars.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      data-testid="customer-option"
-                      onClick={() => setCustomer(item)}
-                      className="group flex w-full items-center gap-3 px-4 py-3 text-left transition duration-200 [transition-timing-function:var(--ease-out)] hover:bg-[rgba(11,18,32,0.02)] active:bg-[rgba(11,18,32,0.05)]"
-                    >
-                      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[0.9rem] bg-[var(--hue-tint)] text-[var(--hue)]">
-                        <Car size={17} strokeWidth={1.8} />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-mono text-[15px] font-extrabold tracking-wide text-[#0b1220]">
-                          {carPlate(item.carNumber)}
-                        </span>
-                        <span className="block truncate text-[12px] text-[#4a5468]">{item.name ?? ' '}</span>
-                      </span>
-                      <RowArrow />
-                    </button>
-                  ))
-                )}
               </div>
+              {bayCarsLoading ? (
+                <div className="p-6 text-center">
+                  <Spinner className="text-[#4a5468]" />
+                </div>
+              ) : bayCars.length === 0 ? (
+                <p className="px-4 pb-3 pt-1 text-[13px] text-[#4a5468]">
+                  No cars recorded in {selectedBay} yet.
+                </p>
+              ) : (
+                bayCars.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid="customer-option"
+                    onClick={() => setCustomer(item)}
+                    className="group flex w-full items-center gap-3 px-4 py-3 text-left transition duration-200 [transition-timing-function:var(--ease-out)] hover:bg-[rgba(11,18,32,0.02)] active:bg-[rgba(11,18,32,0.05)]"
+                  >
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[0.9rem] bg-[var(--hue-tint)] text-[var(--hue)]">
+                      <Car size={17} strokeWidth={1.8} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-mono text-[15px] font-extrabold tracking-wide text-[#0b1220]">
+                        {carPlate(item.carNumber)}
+                      </span>
+                      <span className="block truncate text-[12px] text-[#4a5468]">{item.name ?? ' '}</span>
+                    </span>
+                    <RowArrow />
+                  </button>
+                ))
+              )}
+            </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedBay(null);
-                  setBayCars([]);
-                  setBayQuery('');
-                }}
-                className="panel group mt-2.5 flex w-full items-center gap-3 px-3 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
-              >
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
-                  <MapPin size={17} />
-                </span>
-                <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Different bay</span>
-                <RowArrow />
-              </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedBay(null);
+                setBayCars([]);
+                setBayQuery('');
+              }}
+              className="panel group mt-2.5 flex w-full items-center gap-3 px-3 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
+            >
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
+                <MapPin size={17} />
+              </span>
+              <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Different bay</span>
+              <RowArrow />
+            </button>
 
+            <button
+              type="button"
+              onClick={() => setPickMode('search')}
+              className="panel group mt-2.5 flex w-full items-center gap-3 px-3 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
+            >
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
+                <Search size={17} />
+              </span>
+              <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Not here? Search all cars instead</span>
+              <RowArrow />
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="panel p-2">
+              <div className="relative">
+                <MapPin
+                  size={17}
+                  strokeWidth={2}
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4a5468]"
+                />
+                <input
+                  id="bay-input"
+                  data-testid="bay-input"
+                  className="input pl-10"
+                  placeholder="Type the flat/bay, e.g. B1-C204 or Bay 3"
+                  value={bayQuery}
+                  onChange={(event) => setBayQuery(event.target.value)}
+                  autoCapitalize="characters"
+                />
+                {baysLoading ? (
+                  <span className="absolute right-3.5 top-1/2 -translate-y-1/2">
+                    <Spinner size={16} className="text-[#4a5468]" />
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            {bayMatches.length > 0 ? (
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                {bayMatches.map((bay) => (
+                  <button
+                    key={bay.bay}
+                    type="button"
+                    data-testid="bay-option"
+                    onClick={() => void pickBay(bay.bay)}
+                    onPointerDown={pressFeedback}
+                    className="flex min-h-[3.75rem] items-center justify-between gap-2 rounded-[1rem] bg-white px-3.5 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.97] shadow-[0_1px_2px_rgba(11,18,32,0.05),0_14px_28px_-22px_rgba(11,18,32,0.4)]"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[14px] font-extrabold text-[#0b1220]">{bay.bay}</span>
+                      <span className="block text-[11px] text-[#4a5468]">
+                        {bay.cars} {bay.cars === 1 ? 'car' : 'cars'}
+                      </span>
+                    </span>
+                    <RowArrow />
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {bayQuery.trim() && !baysLoading && bayMatches.length === 0 ? (
+              <p className="mt-2.5 px-1 text-[13px] text-[#4a5468]">
+                No flat/bay matches “{bayQuery.trim()}”.{' '}
+                {isWorker
+                  ? 'Check the number on the floor, or search the car by its number.'
+                  : 'Add the bay on the customer first, or search by car number.'}{' '}
+                <button type="button" className="font-semibold underline" onClick={() => setPickMode('search')}>
+                  Search instead
+                </button>
+              </p>
+            ) : null}
+
+            {!baysLoading && bays.length === 0 && bayMatches.length === 0 ? (
+              <Alert tone="warning" title="No bays recorded yet">
+                {isWorker ? (
+                  <>
+                    The owner adds each car with its bay in the app.{' '}
+                    <button type="button" className="font-semibold underline" onClick={() => setPickMode('search')}>
+                      Search by car number instead
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    Add a bay to a customer in{' '}
+                    <Link to="/customers" className="font-semibold underline">
+                      Customers
+                    </Link>{' '}
+                    — then it shows up here.
+                  </>
+                )}
+              </Alert>
+            ) : null}
+
+            {isWorker ? null : (
               <button
                 type="button"
                 onClick={() => setPickMode('search')}
@@ -659,118 +794,22 @@ export default function NewJob() {
                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
                   <Search size={17} />
                 </span>
-                <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Not here? Search all cars instead</span>
+                <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Search instead</span>
                 <RowArrow />
               </button>
-            </>
-          ) : (
-            <>
-              <div className="panel p-2">
-                <div className="relative">
-                  <MapPin
-                    size={17}
-                    strokeWidth={2}
-                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#4a5468]"
-                  />
-                  <input
-                    id="bay-input"
-                    data-testid="bay-input"
-                    className="input pl-10"
-                    placeholder="Type the parking bay, e.g. 3 or Bay 3"
-                    value={bayQuery}
-                    onChange={(event) => setBayQuery(event.target.value)}
-                    autoCapitalize="characters"
-                  />
-                  {baysLoading ? (
-                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2">
-                      <Spinner size={16} className="text-[#4a5468]" />
-                    </span>
-                  ) : null}
-                </div>
-              </div>
+            )}
+          </>
+        )}
+      </section>
 
-              {bayMatches.length > 0 ? (
-                <div className="mt-2.5 grid grid-cols-2 gap-2">
-                  {bayMatches.map((bay) => (
-                    <button
-                      key={bay.bay}
-                      type="button"
-                      data-testid="bay-option"
-                      onClick={() => void pickBay(bay.bay)}
-                      onPointerDown={pressFeedback}
-                      className="flex min-h-[3.75rem] items-center justify-between gap-2 rounded-[1rem] bg-white px-3.5 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.97] shadow-[0_1px_2px_rgba(11,18,32,0.05),0_14px_28px_-22px_rgba(11,18,32,0.4)]"
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate text-[14px] font-extrabold text-[#0b1220]">{bay.bay}</span>
-                        <span className="block text-[11px] text-[#4a5468]">
-                          {bay.cars} {bay.cars === 1 ? 'car' : 'cars'}
-                        </span>
-                      </span>
-                      <RowArrow />
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-
-              {bayQuery.trim() && !baysLoading && bayMatches.length === 0 ? (
-                <p className="mt-2.5 px-1 text-[13px] text-[#4a5468]">
-                  No bay matches “{bayQuery.trim()}”.{' '}
-                  {isWorker
-                    ? 'Check the number on the floor, or search the car by its number.'
-                    : 'Add the bay on the customer first, or search by car number.'}{' '}
-                  <button type="button" className="font-semibold underline" onClick={() => setPickMode('search')}>
-                    Search instead
-                  </button>
-                </p>
-              ) : null}
-
-              {!baysLoading && bays.length === 0 && bayMatches.length === 0 ? (
-                <Alert tone="warning" title="No bays recorded yet">
-                  {isWorker ? (
-                    <>
-                      The owner adds each car with its bay in the app.{' '}
-                      <button type="button" className="font-semibold underline" onClick={() => setPickMode('search')}>
-                        Search by car number instead
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      Add a bay to a customer in{' '}
-                      <Link to="/customers" className="font-semibold underline">
-                        Customers
-                      </Link>{' '}
-                      — then it shows up here.
-                    </>
-                  )}
-                </Alert>
-              ) : null}
-
-              {isWorker ? null : (
-                <button
-                  type="button"
-                  onClick={() => setPickMode('search')}
-                  className="panel group mt-2.5 flex w-full items-center gap-3 px-3 py-3 text-left transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
-                >
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--hue-tint)] text-[var(--hue)]">
-                    <Search size={17} />
-                  </span>
-                  <span className="flex-1 text-[14px] font-bold text-[#0b1220]">Search instead</span>
-                  <RowArrow />
-                </button>
-              )}
-            </>
-          )}
-        </section>
-      ) : null}
-
-      {/* 3 — the service, only once there is a car */}
-      {customer && photo ? (
+      {/* 2 — every service done in this visit; several can be ticked */}
+      {customer ? (
         <section className="zone" data-hue="teal">
-          <ZoneHead title="Service done" />
+          <ZoneHead title="Service done" meta="tick everything done this visit" />
 
           <div className="grid grid-cols-2 gap-2 pb-1">
             {activeServices.map((service) => {
-              const chosen = serviceId === service.id;
+              const chosen = picks.some((pick) => pick.serviceId === service.id);
               return (
                 <button
                   key={service.id}
@@ -778,8 +817,8 @@ export default function NewJob() {
                   data-testid="service-option"
                   data-hue={chosen ? 'teal' : undefined}
                   onClick={() => {
-                    setServiceId(service.id);
-                    if (service.code !== null) setCustomLabel('');
+                    if (service.code === null) toggleCustom();
+                    else togglePick(service.id);
                   }}
                   onPointerDown={pressFeedback}
                   className={`relative flex min-h-[4.5rem] items-start justify-between gap-2 overflow-hidden rounded-[1rem] px-3.5 py-4 text-left text-[13px] font-bold leading-snug transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.97] ${
@@ -802,17 +841,43 @@ export default function NewJob() {
             })}
           </div>
 
-          {isCustom ? (
-            <Field label="What was it? (shows in the message)" className="mt-1">
-              <input
-                data-testid="custom-service-input"
-                className="input"
-                placeholder="Type the service, e.g. Polish + wax"
-                value={customLabel}
-                onChange={(event) => setCustomLabel(event.target.value)}
-                maxLength={80}
-              />
+          {customService && customPicked ? (
+            <Field label="What was the custom service?" className="mt-1">
+              <div className="relative">
+                <input
+                  data-testid="custom-service-input"
+                  className="input pr-9"
+                  placeholder="Type the service, e.g. Polish + wax"
+                  value={customLabelDraft}
+                  onChange={(event) => setCustomLabelFor(customService.id, event.target.value)}
+                  maxLength={80}
+                />
+                {customLabelDraft ? (
+                  <button
+                    type="button"
+                    aria-label="Clear custom service"
+                    onClick={() => setCustomLabelFor(customService.id, '')}
+                    className="hit absolute right-2 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full text-[#4a5468] hover:bg-[rgba(11,18,32,0.05)]"
+                  >
+                    <X size={14} />
+                  </button>
+                ) : null}
+              </div>
             </Field>
+          ) : null}
+
+          {pickNames.length > 0 ? (
+            <div className="panel mt-2.5 px-3.5 py-3">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--hue)]">One message with</p>
+              <ul className="mt-1.5 space-y-1">
+                {pickNames.map((name, i) => (
+                  <li key={`${name}-${i}`} className="flex items-center gap-2 text-[13px] font-semibold text-[#0b1220]">
+                    <Check size={13} className="shrink-0 text-[var(--hue)]" />
+                    {name}
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : null}
 
           {activeServices.length === 0 ? (
@@ -855,6 +920,67 @@ export default function NewJob() {
             </Field>
           )}
         </section>
+      ) : null}
+
+      {/* 3 — the photo comes last, before send */}
+      {customer && picks.length > 0 ? (
+        <section className="zone" data-hue="amber">
+          <ZoneHead title="Number-plate photo" meta="after service, focuses on the plate" />
+
+          <input
+            ref={fileRef}
+            id="photo-input"
+            data-testid="photo-input"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only"
+            onChange={(event) => void onPickPhoto(event.target.files?.[0])}
+          />
+
+          {photo ? (
+            <div className="panel overflow-hidden">
+              <img
+                src={photo}
+                alt="After service"
+                data-testid="photo-preview"
+                className="max-h-72 w-full object-cover"
+              />
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                <span className="font-mono text-[11px] font-semibold text-[#4a5468]">
+                  {formatBytes(dataUrlBytes(photo))}
+                </span>
+                <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
+                  <RefreshCw size={13} /> Retake
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              data-testid="photo-picker"
+              onClick={() => fileRef.current?.click()}
+              disabled={photoBusy}
+              className="panel w-full px-4 py-10 transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
+            >
+              <span className="flex flex-col items-center gap-3">
+                <span className="grid h-14 w-14 place-items-center rounded-full bg-[var(--hue)] text-white shadow-[0_18px_30px_-22px_rgba(11,18,32,0.8)]">
+                  {photoBusy ? <Spinner size={22} className="text-white" /> : <Camera size={24} />}
+                </span>
+                <span className="text-[15px] font-extrabold tracking-[-0.01em] text-[#0b1220]">
+                  {photoBusy ? 'Processing photo…' : 'Take the photo'}
+                </span>
+                <span className="text-[12px] text-[#4a5468]">This photo goes to the customer on WhatsApp</span>
+              </span>
+            </button>
+          )}
+        </section>
+      ) : customer && photo === null ? (
+        <div className="panel px-4 py-6 text-center">
+          <span className="inline-flex items-center gap-2 text-[13px] font-semibold text-[#4a5468]">
+            <Camera size={16} /> Photo step opens once a service is ticked
+          </span>
+        </div>
       ) : null}
 
       {/* the action, pinned to the bottom of the phone for the floor */}

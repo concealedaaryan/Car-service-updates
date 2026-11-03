@@ -7,10 +7,12 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   Info,
   Pencil,
   Plus,
+  RefreshCw,
   Send,
   Trash2,
   Users,
@@ -33,7 +35,7 @@ import {
 import { pressFeedback } from '../lib/haptics';
 import { useApp } from '../context/AppContext';
 import { useToast } from '../context/ToastContext';
-import { api } from '../lib/api';
+import { API_BASE, api } from '../lib/api';
 import { cleanPhoneInput } from '../lib/format';
 import TeamTab from './Team';
 import type { Service, WhatsappPublic } from '../lib/types';
@@ -42,7 +44,7 @@ const TEMPLATE_TEXT = `Dear customer,
 
 Your car *{{CAR_NUMBER}}* parked in *{{BAY}}* — service *{{SERVICE}}* has been completed.`;
 
-type Tab = 'whatsapp' | 'services' | 'team' | 'about';
+type Tab = 'whatsapp' | 'services' | 'spreadsheet' | 'team' | 'about';
 
 export default function Settings() {
   const [tab, setTab] = useState<Tab>('whatsapp');
@@ -56,6 +58,7 @@ export default function Settings() {
         options={[
           { value: 'whatsapp', label: 'WhatsApp' },
           { value: 'services', label: 'Services' },
+          { value: 'spreadsheet', label: 'Excel' },
           { value: 'team', label: 'Team' },
           { value: 'about', label: 'About' },
         ]}
@@ -64,9 +67,162 @@ export default function Settings() {
       <Reveal key={tab} delay={60} className="stack">
         {tab === 'whatsapp' ? <WhatsappTab /> : null}
         {tab === 'services' ? <ServicesTab /> : null}
+        {tab === 'spreadsheet' ? <SpreadsheetTab /> : null}
         {tab === 'team' ? <TeamTab /> : null}
         {tab === 'about' ? <AboutTab /> : null}
       </Reveal>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------- Spreadsheet */
+
+function SpreadsheetTab() {
+  const { toast } = useToast();
+  const [token, setToken] = useState<string | null>(null);
+  const [copied, setCopied] = useState<'csv' | 'script' | null>(null);
+
+  useEffect(() => {
+    api
+      .exportToken()
+      .then((found) => setToken(found.token))
+      .catch(() => undefined);
+  }, []);
+
+  const csvUrl = token ? `${API_BASE}/api/export/ledger.csv?token=${token}` : '';
+  const csvFormula = token ? `=IMPORTDATA("${csvUrl}")` : '';
+
+  const copy = async (text: string, label: 'csv' | 'script') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(label);
+      toast(`${label === 'csv' ? 'Sheet link' : 'Sync script'} copied.`, 'success');
+      window.setTimeout(() => setCopied(null), 1600);
+    } catch {
+      toast('Copy did not work in this browser — select the text and copy it manually.', 'error');
+    }
+  };
+
+  const rotate = async () => {
+    if (
+      !window.confirm(
+        'Re-issue the link? The old link stops working — anything pasted into Google Sheets or the PC script must be updated with the new one.',
+      )
+    )
+      return;
+    try {
+      const next = await api.rotateExportToken();
+      setToken(next.token);
+      toast('New link issued — update Google Sheets / the PC script with the new one.', 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not re-issue the link', 'error');
+    }
+  };
+
+  const downloadWorkbook = async (month: string, filename: string) => {
+    try {
+      const blob = await api.download(`/api/export/ledger.xlsx?month=${month}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Download failed', 'error');
+    }
+  };
+
+  const script = `# Saves the wash-count book next to this file, once a minute.
+# One-time setup: in PowerShell run  Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+# Run with:  powershell -ExecutionPolicy Bypass -File "sync-wash-book.ps1"
+$ErrorActionPreference = 'Stop'
+$url   = '${csvUrl}'
+$stamp = (Get-Date).ToString('yyyy-MM')
+While ($true) {
+  Try {
+    Invoke-WebRequest -Uri $url -OutFile "Wash counts $stamp.csv"
+  } Catch { }
+  Start-Sleep -Seconds 60
+}`;
+
+  return (
+    <div className="stack">
+      <Alert tone="info" icon={<Info size={20} />} title="The book the studio can still print">
+        The Database page shows everything; these two make a mirror outside the app — one on Google, one on your PC.
+      </Alert>
+
+      <Section title="Google Sheet that fills itself" hue="teal">
+        <div className="space-y-3 p-4">
+          <p className="text-[13px] leading-relaxed text-[#4a5468]">
+            Open a blank Google Sheet, click the first cell (A1) and paste this formula. Google refetches the counts
+            over the next hour and keeps them fresh thereafter. Use the Users column filters as you need.
+          </p>
+          <pre className="panel-inset overflow-x-auto whitespace-nowrap p-3 font-mono text-[12px] leading-relaxed text-[#0b1220]">
+            {csvFormula || 'Loading link…'}
+          </pre>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" onClick={() => void copy(csvFormula, 'csv')}>
+              <Copy size={14} /> {copied === 'csv' ? 'Copied' : 'Copy formula'}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => void rotate()}>
+              <RefreshCw size={14} /> Re-issue link
+            </Button>
+          </div>
+        </div>
+      </Section>
+
+      <Section title="Excel on your PC, always fresh" hue="blue">
+        <div className="space-y-3 p-4">
+          <ol className="list-inside list-decimal space-y-1.5 text-[13px] text-[#4a5468]">
+            <li>Paste the one-minute script below into Notepad and save it as sync-wash-book.ps1</li>
+            <li>While it runs, it saves the latest book as “Wash counts 2026-11.csv” in its folder</li>
+            <li>Open that file in Excel; with Power Query you can keep your formatting on top</li>
+          </ol>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" onClick={() => void copy(script, 'script')}>
+              <Copy size={14} /> {copied === 'script' ? 'Copied' : 'Copy sync script'}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => void downloadWorkbook(new Date().toISOString().slice(0, 7), `Wash counts ${new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}.xlsx`)}>
+              <Download size={14} /> Excel workbook now
+            </Button>
+          </div>
+          <p className="text-[12px] leading-relaxed text-[#4a5468]">
+            Excel locks a file while it is open, so the in-app Database page stays the always-live view; the workbook
+            above is the snapshot to print or email.
+          </p>
+        </div>
+      </Section>
+
+      <Section title="Black forms" hue="amber">
+        <div className="space-y-3 p-4">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                void api
+                  .download('/api/export/customers-template.xlsx')
+                  .then((blob) => {
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'Customers (fill this).xlsx';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  })
+                  .catch(() => toast('Download failed', 'error'))
+              }
+            >
+              <Download size={14} /> Customers form
+            </Button>
+          </div>
+          <p className="text-[12px] leading-relaxed text-[#4a5468]">
+            Fill the Customers form on your PC and upload it from the Database page — new cars appear in the app at
+            once.
+          </p>
+        </div>
+      </Section>
     </div>
   );
 }
@@ -542,13 +698,13 @@ function AboutTab() {
         <div className="space-y-2 p-4">
           <ol className="list-inside list-decimal space-y-1.5 text-sm text-[#4a5468]">
             <li>A car is added to Customers with its number, bay and WhatsApp number.</li>
-            <li>The worker takes the after-service photo in the New tab.</li>
-            <li>They pick the service that was done and send.</li>
+            <li>The worker picks the flat and the car, ticks every service done in that visit, then photographs the parked car.</li>
+            <li>They send — one WhatsApp message listing all the services, with the photo.</li>
             <li>
-              The customer gets a WhatsApp message with their car number, bay and the service — via the official
-              WhatsApp Business (Cloud API) platform.
+              The customer gets the message with their car number, bay and services — via the official WhatsApp
+              Business (Cloud API) platform.
             </li>
-            <li>Delivery reports and replies land in the Messages tab.</li>
+            <li>The day marks in every count sheet fill themselves, on screens and in the Excel book.</li>
           </ol>
         </div>
       </Section>

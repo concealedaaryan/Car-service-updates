@@ -4,10 +4,14 @@ import type {
   CountsSheet,
   CreateJobResult,
   Customer,
+  ImportResult,
   Job,
+  LedgerData,
   Message,
+  Package,
   Service,
   SessionUser,
+  SheetRow,
   Stats,
   StudioUser,
   WhatsappPublic,
@@ -86,7 +90,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 export interface CreateJobPayload {
   customerId: number;
-  serviceId: number;
+  /** One visit can carry several services — the server batches and sends ONE message. */
+  services?: { serviceId: number; customLabel?: string | null }[];
   worker?: string;
   photo?: string | null;
   /** The bay picked in the flow — keeps the customer book current. */
@@ -105,6 +110,8 @@ export interface CustomerInput {
   notes?: string | null;
   packageName?: string | null;
   packageCleans?: number | null;
+  /** Package 1–4 from the dropdown. */
+  packageId?: number | null;
 }
 
 export interface ServiceInput {
@@ -210,4 +217,55 @@ export const api = {
       '/api/settings/whatsapp/test',
       { method: 'POST', body: JSON.stringify({ phone }) },
     ),
+
+  // packages 1–4
+  packages: () => request<{ packages: Package[] }>('/api/packages'),
+
+  // the studio's screenshot lists (waterless / interior / foam)
+  sheets: () => request<{ sheets: SheetRow[] }>('/api/sheets'),
+  sheetsHistory: (params: { type?: string; date?: string; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.type) search.set('type', params.type);
+    if (params.date) search.set('date', params.date);
+    if (params.limit) search.set('limit', String(params.limit));
+    return request<{ sheets: SheetRow[] }>(`/api/sheets/history?${search.toString()}`);
+  },
+  uploadSheet: (serviceType: string, image: string) =>
+    request<{ sheet: SheetRow }>('/api/sheets', {
+      method: 'POST',
+      body: JSON.stringify({ serviceType, image }),
+    }),
+  deleteSheet: (id: number) => request<{ ok: boolean }>(`/api/sheets/${id}`, { method: 'DELETE' }),
+
+  // the whole studio's book: every customer across the month
+  ledger: (month?: string) =>
+    request<LedgerData>(`/api/ledger${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+
+  // the owner's Excel / Google Sheets mirror
+  /**
+   * A real file download with the signed-in session (xlsx). Returns the blob so
+   * the page can save it from JS.
+   */
+  download: async (path: string): Promise<Blob> => {
+    const headers: Record<string, string> = {};
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE}${path}`, { headers });
+    } catch {
+      throw new ApiError(0, "Can't reach the studio server. Check the Wi-Fi and try again.");
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new ApiError(res.status, typeof data.error === 'string' ? data.error : `Download failed (${res.status})`);
+    }
+    return res.blob();
+  },
+  exportToken: () => request<{ token: string }>('/api/export/token'),
+  rotateExportToken: () => request<{ token: string }>('/api/export/token/rotate', { method: 'POST' }),
+
+  // bring the owner's filled Excel into the database
+  importCustomers: (dataUrl: string) =>
+    request<ImportResult>('/api/import/customers', { method: 'POST', body: JSON.stringify({ file: dataUrl }) }),
 };

@@ -1,7 +1,9 @@
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import db from '../db.js';
 import { PhotoError, deletePhoto, savePhotoFromDataUrl } from '../photos.js';
 import { sendServiceMessage } from '../send.js';
+import { getPackage, PACKAGE_COLS } from './packages.js';
 import { CUSTOMER_COLS, JOB_COLS, MESSAGE_COLS, SERVICE_COLS } from '../util.js';
 
 const router = Router();
@@ -9,8 +11,8 @@ const router = Router();
 const LIST_SELECT = `
   SELECT ${JOB_COLS},
     c.name AS customerName, c.phone AS customerPhone, c.car_number AS carNumber, c.bay AS bay,
-    (SELECT m.state FROM messages m WHERE m.job_id = j.id AND m.direction = 'out' ORDER BY m.id DESC LIMIT 1) AS messageState,
-    (SELECT m.id    FROM messages m WHERE m.job_id = j.id AND m.direction = 'out' ORDER BY m.id DESC LIMIT 1) AS messageId
+    (SELECT m.state FROM messages m WHERE (m.id = j.message_id OR m.job_id = j.id) AND m.direction = 'out' ORDER BY m.id DESC LIMIT 1) AS messageState,
+    (SELECT m.id    FROM messages m WHERE (m.id = j.message_id OR m.job_id = j.id) AND m.direction = 'out' ORDER BY m.id DESC LIMIT 1) AS messageId
   FROM jobs j
   JOIN services s ON s.id = j.service_id
   JOIN customers c ON c.id = j.customer_id
@@ -32,7 +34,7 @@ router.get('/', (req, res) => {
   }
   if (String(req.query.unsent ?? '') === '1') {
     clauses.push(
-      `NOT EXISTS (SELECT 1 FROM messages m2 WHERE m2.job_id = j.id AND m2.state IN ('sent','delivered','read'))`,
+      `NOT EXISTS (SELECT 1 FROM messages m2 WHERE (m2.id = j.message_id OR m2.job_id = j.id) AND m2.state IN ('sent','delivered','read'))`,
     );
   }
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
@@ -53,7 +55,7 @@ router.get('/stats', (_req, res) => {
     failedMessages: one(`SELECT COUNT(*) AS c FROM messages WHERE state = 'failed' AND direction = 'out'`),
     unsentJobs: one(
       `SELECT COUNT(*) AS c FROM jobs j
-       WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.job_id = j.id AND m.state IN ('sent','delivered','read'))`,
+       WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE (m.id = j.message_id OR m.job_id = j.id) AND m.state IN ('sent','delivered','read'))`,
     ),
   };
   const recent = db.prepare(`${LIST_SELECT} ORDER BY j.id DESC LIMIT 5`).all();
@@ -75,7 +77,7 @@ router.get('/counts', (req, res) => {
   const customer = db
     .prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`)
     .get(customerId) as
-    | { packageName: string | null; packageCleans: number | null }
+    | { packageName: string | null; packageCleans: number | null; packageId: number | null }
     | undefined;
   if (!customer) return res.status(404).json({ error: 'Customer not found' });
 
@@ -139,6 +141,20 @@ router.get('/counts', (req, res) => {
     totals[key] = (totals[key] ?? 0) + 1;
   }
 
+  // The monthly allowance: packages carry a limit per service (Package 1–4).
+  // Cars still on the old single-number package keep their total count.
+  const pkg = getPackage(customer.packageId);
+  const limits: Record<string, number> = {
+    waterless: pkg?.waterlessLimit ?? 0,
+    interior: pkg?.interiorLimit ?? 0,
+    foam: pkg?.foamLimit ?? 0,
+  };
+  const remainingByService: Record<string, number | null> = {};
+  for (const code of ['waterless', 'interior', 'foam'] as const) {
+    const limit = limits[code];
+    remainingByService[code] = limit > 0 ? Math.max(limit - (totals[code] ?? 0), 0) : null;
+  }
+
   // Package maths stays honest: only the three counted tiles fill it.
   const packageCleans = Number(customer.packageCleans) || 0;
   const used = totals.waterless + totals.foam + totals.interior;
@@ -151,7 +167,17 @@ router.get('/counts', (req, res) => {
     rows,
     totals,
     used,
-    package: { name: customer.packageName, cleans: customer.packageCleans },
+    package: pkg
+      ? {
+          id: pkg.id,
+          label: pkg.label,
+          name: pkg.name,
+          description: pkg.description,
+          cleans: pkg.waterlessLimit + pkg.interiorLimit + pkg.foamLimit,
+        }
+      : { name: customer.packageName, cleans: customer.packageCleans },
+    limits,
+    remainingByService,
     remaining,
   });
 });
@@ -176,30 +202,53 @@ router.get('/:id', (req, res) => {
 
 /**
  * POST /api/jobs
- * Body: { customerId, serviceId, worker?, photo? } where photo is a data URL.
- * Creates the job, stores the after-service photo, then sends the WhatsApp
- * message (or records it in simulator mode) and returns everything the worker
- * needs to see on the confirmation screen.
+ * Body: { customerId, services: [{ serviceId, customLabel? }], worker?, photo? }
+ * One visit can carry several services — one job row each (the counters stay
+ * per service), shared photo, and ONE WhatsApp message listing them all.
+ * The old single-service body { customerId, serviceId } still works.
  */
 router.post('/', async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const customerId = Number(body.customerId);
-  const serviceId = Number(body.serviceId);
-  // A signed-in worker is recorded under their own name — no typing around it.
-  const worker =
-    req.user?.role === 'worker' ? req.user.name : String(body.worker ?? '').trim() || null;
-  // The Custom tile: the worker types what the service actually was.
-  const customLabel = String(body.customLabel ?? '').trim() || null;
 
-  const customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(customerId) as
+  const customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(Number(body.customerId)) as
     | { id: number; name: string | null; phone: string; carNumber: string; bay: string | null; whatsappOptIn: number }
     | undefined;
   if (!customer) return res.status(400).json({ error: 'Choose a customer first' });
 
-  const service = db.prepare(`SELECT ${SERVICE_COLS} FROM services WHERE id = ?`).get(serviceId) as
-    | { id: number; name: string; active: number }
-    | undefined;
-  if (!service) return res.status(400).json({ error: 'Choose a service from the list' });
+  // Resolve what was done: a list of services, or the legacy single one.
+  const picked: { service: { id: number; name: string; code: string | null }; name: string }[] = [];
+  const addPicked = (serviceId: number, customLabelRaw: unknown) => {
+    const service = db.prepare(`SELECT ${SERVICE_COLS} FROM services WHERE id = ?`).get(serviceId) as
+      | { id: number; name: string; code: string | null; active: number }
+      | undefined;
+    if (!service) {
+      if (picked.length === 0) return { error: 'Choose a service from the list' };
+      // an unknown mid-batch entry is skipped quietly — the rest still went out
+      return null;
+    }
+    // A custom label replaces the service name in the {{3}} slot.
+    const label = service.code === null ? String(customLabelRaw ?? '').trim() || null : null;
+    if (service.code === null && !label) return { error: 'Type what the custom service was.' };
+    const name = label ?? service.name;
+    if (!picked.some((p) => p.service.id === service.id && p.name === name)) {
+      picked.push({ service: { id: service.id, name: service.name, code: service.code }, name });
+    }
+    return null;
+  };
+  if (Array.isArray(body.services)) {
+    for (const item of body.services as Record<string, unknown>[]) {
+      const err = addPicked(Number(item?.serviceId), item?.customLabel);
+      if (err) return res.status(400).json({ error: err.error });
+    }
+  } else {
+    const err = addPicked(Number(body.serviceId), body.customLabel);
+    if (err) return res.status(400).json({ error: err.error });
+  }
+  if (picked.length === 0) return res.status(400).json({ error: 'Choose a service from the list' });
+
+  // A signed-in worker is recorded under their own name — no typing around it.
+  const worker =
+    req.user?.role === 'worker' ? req.user.name : String(body.worker ?? '').trim() || null;
 
   // The bay the worker picked is confirmation the car sits there — keep the book current.
   const pickedBay = String(body.bay ?? '').trim() || null;
@@ -208,49 +257,69 @@ router.post('/', async (req, res) => {
     customer.bay = pickedBay;
   }
 
-  const info = db
-    .prepare(`INSERT INTO jobs (customer_id, service_id, worker, status, custom_label) VALUES (?, ?, ?, 'completed', ?)`)
-    .run(customer.id, service.id, worker, customLabel);
-  const jobId = Number(info.lastInsertRowid);
+  // One batch, one visit, several services — grouped on screens and in the log.
+  const batchId = crypto.randomUUID();
+  const insertJob = db.prepare(
+    `INSERT INTO jobs (customer_id, service_id, worker, status, custom_label, batch_id) VALUES (?, ?, ?, 'completed', ?, ?)`,
+  );
+  const jobIds: number[] = [];
+  for (const p of picked) {
+    const info = insertJob.run(customer.id, p.service.id, worker, p.service.code === null ? p.name : null, batchId);
+    jobIds.push(Number(info.lastInsertRowid));
+  }
+  const firstJobId = jobIds[0];
 
   if (typeof body.photo === 'string' && body.photo.length > 0) {
     try {
-      const photoPath = savePhotoFromDataUrl(body.photo, jobId);
-      db.prepare('UPDATE jobs SET photo_path = ? WHERE id = ?').run(photoPath, jobId);
+      const photoPath = savePhotoFromDataUrl(body.photo, firstJobId);
+      const setPhoto = db.prepare('UPDATE jobs SET photo_path = ? WHERE id = ?');
+      for (const id of jobIds) setPhoto.run(photoPath, id);
     } catch (err) {
-      db.prepare('DELETE FROM jobs WHERE id = ?').run(jobId);
+      const remove = db.prepare('DELETE FROM jobs WHERE id = ?');
+      for (const id of jobIds) remove.run(id);
       if (err instanceof PhotoError) return res.status(400).json({ error: err.message });
       throw err;
     }
   }
 
-  const job = db.prepare(`${LIST_SELECT} WHERE j.id = ?`).get(jobId);
-
   // Respect the customer's choice — they may have asked not to be messaged.
   if (!customer.whatsappOptIn) {
     return res.status(201).json({
-      job,
+      jobs: jobIds.map((id) => db.prepare(`${LIST_SELECT} WHERE j.id = ?`).get(id)),
+      job: db.prepare(`${LIST_SELECT} WHERE j.id = ?`).get(firstJobId),
       customer,
-      service,
+      service: { id: picked[0].service.id, name: picked[0].name, code: picked[0].service.code },
+      services: picked.map((p) => p.name),
       message: null,
       warning: `${customer.name ?? 'This customer'} is marked as "no WhatsApp messages", so no message was sent. The photo was still saved.`,
     });
   }
 
+  // ONE message for the visit, listing every service it carried.
   const send = await sendServiceMessage({
-    jobId,
+    jobId: firstJobId,
     customerId: customer.id,
     phone: customer.phone,
     name: customer.name,
     carNumber: customer.carNumber,
     bay: customer.bay,
-    // A custom label replaces the service name in the {{3}} slot.
-    serviceName: customLabel ?? service.name,
+    serviceName: picked.map((p) => p.name).join(' + '),
   });
+  const link = db.prepare('UPDATE jobs SET message_id = ? WHERE id = ?');
+  for (const id of jobIds) link.run(send.messageId, id);
 
   const message = db.prepare(`SELECT ${MESSAGE_COLS} FROM messages WHERE id = ?`).get(send.messageId);
-  const jobRow = db.prepare(`${LIST_SELECT} WHERE j.id = ?`).get(jobId);
-  res.status(201).json({ job: jobRow ?? job, customer, service, message, warning: null });
+  // Batch rows share everything but their per-service counts.
+  const jobs = db.prepare(`${LIST_SELECT} WHERE j.batch_id = ? ORDER BY j.id`).all(batchId);
+  res.status(201).json({
+    jobs,
+    job: jobs[0] ?? null,
+    customer,
+    service: { id: picked[0].service.id, name: picked[0].name, code: picked[0].service.code },
+    services: picked.map((p) => p.name),
+    message,
+    warning: null,
+  });
 });
 
 /** DELETE /api/jobs/:id — remove a mis-entered job and its photo. */

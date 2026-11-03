@@ -9,10 +9,15 @@ import { getWhatsappConfig, publicWhatsappConfig } from './settings.js';
 import { verifyPin } from './pins.js';
 import baysRouter from './routes/bays.js';
 import customersRouter from './routes/customers.js';
+import exportRouter from './routes/export.js';
+import importRouter from './routes/import.js';
 import jobsRouter from './routes/jobs.js';
+import ledgerRouter from './routes/ledger.js';
 import messagesRouter from './routes/messages.js';
+import packagesRouter from './routes/packages.js';
 import servicesRouter from './routes/services.js';
 import settingsRouter from './routes/settings.js';
+import sheetsRouter from './routes/sheets.js';
 import webhookRouter from './routes/webhook.js';
 import { SERVICE_COLS } from './util.js';
 
@@ -48,16 +53,24 @@ app.get('/api/health', (_req, res) => {
 /** Everything the app needs on first paint — once someone has signed in. */
 app.get('/api/bootstrap', requireAuth, (_req, res) => {
   const services = db.prepare(`SELECT ${SERVICE_COLS} FROM services WHERE active = 1 ORDER BY sort, name`).all();
+  const packages = db
+    .prepare(
+      `SELECT id, sort, label, name, description,
+              waterless_limit AS waterlessLimit, interior_limit AS interiorLimit, foam_limit AS foamLimit
+       FROM packages ORDER BY sort`,
+    )
+    .all();
   const unsent = db
     .prepare(
       `SELECT COUNT(*) AS c FROM jobs j
-       WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.job_id = j.id AND m.state IN ('sent','delivered','read'))`,
+       WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE (m.id = j.message_id OR m.job_id = j.id) AND m.state IN ('sent','delivered','read'))`,
     )
     .get() as { c: number };
   res.json({
     studio: { name: 'Detailing Studio' },
     whatsapp: publicWhatsappConfig(),
     services,
+    packages,
     defaultDialCode: process.env.DEFAULT_DIAL_CODE ?? '91',
     counters: { unsentJobs: unsent.c },
   });
@@ -85,11 +98,20 @@ const jobAccess: RequestHandler = (req, res, next) => {
   return requireAdmin(req, res, next);
 };
 
+/** Sheet screenshots: the floor reads them every morning; managing them is the owner's. */
+const sheetAccess: RequestHandler = (req, res, next) =>
+  req.method === 'GET' || req.method === 'HEAD' ? next() : requireAdmin(req, res, next);
+
 app.use('/api/auth', authRouter);
 app.use('/api/customers', requireAuth, customerAccess, customersRouter);
 app.use('/api/services', requireAuth, adminForWrites, servicesRouter);
+app.use('/api/packages', requireAuth, packagesRouter);
 app.use('/api/jobs', requireAuth, jobAccess, jobsRouter);
 app.use('/api/bays', requireAuth, baysRouter);
+app.use('/api/sheets', requireAuth, sheetAccess, sheetsRouter);
+app.use('/api/ledger', requireAuth, requireAdmin, ledgerRouter);
+app.use('/api/export', exportRouter); // authorizes itself: session OR ?token=
+app.use('/api/import', requireAuth, requireAdmin, importRouter);
 app.use('/api/messages', requireAuth, requireAdmin, messagesRouter);
 app.use('/api/settings', requireAuth, requireAdmin, settingsRouter);
 app.use('/api/users', usersRouter);

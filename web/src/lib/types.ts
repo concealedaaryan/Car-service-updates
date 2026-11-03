@@ -19,8 +19,22 @@ export interface Customer {
   notes: string | null;
   packageName: string | null;
   packageCleans: number | null;
+  /** Package 1–4 the customer is signed on to. */
+  packageId?: number | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** One of the four packages the owner picks from by number. */
+export interface Package {
+  id: number;
+  sort: number;
+  label: string;
+  name: string;
+  description: string | null;
+  waterlessLimit: number;
+  interiorLimit: number;
+  foamLimit: number;
 }
 
 /** A bay row for the picker: the label and how many cars sit in it. */
@@ -44,10 +58,16 @@ export interface CountsSheet {
   rows: CountsRow[];
   totals: Record<string, number>;
   used: number;
-  package: { name: string | null; cleans: number | null } | null;
+  package:
+    | { id: number; label: string; name: string; description: string | null; cleans: number }
+    | { id?: number; label?: string; name: string | null; description?: string | null; cleans: number | null }
+    | null;
+  limits: { waterless: number; interior: number; foam: number } & Record<string, number>;
+  remainingByService: Record<string, number | null>;
   remaining: number | null;
 }
 
+/** Job and batch: one visit can carry several services at once. */
 export interface Job {
   id: number;
   customerId: number;
@@ -58,6 +78,8 @@ export interface Job {
   status: string;
   /** Typed label for the Custom service — shows instead of "Custom". */
   customLabel?: string | null;
+  /** All job rows of one visit share this id. */
+  batchId?: string | null;
   createdAt: string;
   customerName: string | null;
   customerPhone: string;
@@ -105,6 +127,7 @@ export interface BootstrapData {
   studio: { name: string };
   whatsapp: WhatsappPublic;
   services: Service[];
+  packages: Package[];
   defaultDialCode: string;
   counters: { unsentJobs: number };
 }
@@ -119,10 +142,71 @@ export interface Stats {
 
 export interface CreateJobResult {
   job: Job;
+  jobs: Job[];
   customer: Customer;
-  service: Service;
+  service: { id: number; name: string; code: string | null };
+  services: string[];
   message: Message | null;
   warning: string | null;
+}
+
+/* ---- database / ledger ---- */
+
+export interface LedgerRow {
+  name: string;
+  code: string | null;
+  counts: Record<string, number>;
+  total: number;
+  limit: number | null;
+  left: number | null;
+}
+
+export interface LedgerCar {
+  id: number;
+  carNumber: string;
+  notes: string | null;
+  rows: LedgerRow[];
+}
+
+export interface LedgerBlock {
+  key: string;
+  name: string;
+  phone: string | null;
+  bay: string | null;
+  package: { id: number; label: string; name: string; description: string | null } | null;
+  cars: LedgerCar[];
+  total: number;
+}
+
+export interface LedgerData {
+  month: string;
+  days: number;
+  blocks: LedgerBlock[];
+}
+
+/** An uploaded screenshot of one kind of sheet the studio works from. */
+export interface SheetRow {
+  id: number;
+  serviceType: string;
+  path: string;
+  uploadedBy: string | null;
+  createdAt: string;
+}
+
+export interface ImportResult {
+  inserted: { customers: number; cars: number };
+  updated: number;
+  skipped: { row: number; reason: string }[];
+  count: number;
+}
+
+export interface CustomerVisit {
+  day: string;
+  at: string;
+  services: string;
+  worker: string | null;
+  photoPath: string | null;
+  state: string | null;
 }
 
 /** Who is signed in on this phone. */

@@ -485,3 +485,227 @@ test('the owner manages who can sign in, and the last owner cannot be removed', 
   assert.equal((await call('PATCH', `/api/users/${owner.id}`, { role: 'worker' })).status, 409);
   assert.equal((await call('PATCH', `/api/users/${owner.id}`, { active: false })).status, 409);
 });
+
+/* ------------------------------------------------------------------ */
+/* Packages 1–4, studio sheets, ledger and exports                     */
+/* ------------------------------------------------------------------ */
+
+test('packages 1 to 4 are seeded and show up in bootstrap', async () => {
+  const { status, data } = await call('GET', '/api/packages');
+  assert.equal(status, 200);
+  assert.equal(data.packages.length, 4);
+  const byLabel = new Map(data.packages.map((p) => [p.label.split(' ')[0] === 'Package' ? p.label.split(' ')[0] + ' ' + p.label.split(' ')[1] : p.label, p]));
+  assert.equal(byLabel.get('Package 1').waterlessLimit, 30);
+  assert.equal(byLabel.get('Package 2').interiorLimit, 4);
+  assert.equal(byLabel.get('Package 3').foamLimit, 4);
+  assert.equal(byLabel.get('Package 4').interiorLimit, 30);
+
+  const boot = (await call('GET', '/api/bootstrap')).data;
+  assert.equal(boot.packages?.length, 4, 'bootstrap carries the packages');
+});
+
+test('one visit with three services becomes one batch and ONE message', async () => {
+  // A fresh customer on Package 3 (26 waterless, 4 interior, 4 foam).
+  const created = await call('POST', '/api/customers', {
+    name: 'Batch Tester',
+    phone: '+919000123456',
+    carNumber: 'HR26BT9001',
+    bay: 'Bay 1',
+    packageId: 3,
+  });
+  assert.equal(created.status, 201);
+  const customer = created.data.customer;
+
+  const services = (await call('GET', '/api/services')).data.services;
+  const interior = services.find((s) => s.code === 'interior');
+  const foam = services.find((s) => s.code === 'foam');
+  const custom = services.find((s) => s.code === null);
+
+  const { status, data } = await call('POST', '/api/jobs', {
+    customerId: customer.id,
+    bay: 'Bay 2',
+    worker: 'Batch worker',
+    services: [
+      { serviceId: interior.id },
+      { serviceId: foam.id },
+      { serviceId: custom.id, customLabel: 'Headlight polish' },
+    ],
+    photo: PIXEL_PNG,
+  });
+  assert.equal(status, 201);
+
+  assert.equal(data.jobs.length, 3, 'one job row per service');
+  const batchIds = new Set(data.jobs.map((j) => j.batchId));
+  assert.equal(batchIds.size, 1, 'all rows share one batch');
+  assert.ok(data.jobs.every((j) => j.photoPath === data.jobs[0].photoPath), 'the photo is shared');
+  assert.equal(data.services.join(', '), 'Interior Cleaning, Triple Foam Wash, Headlight polish');
+
+  assert.ok(data.message, 'one message went out');
+  assert.equal(data.message.state, 'sent');
+  assert.ok(data.message.body.includes('Interior Cleaning + Triple Foam Wash + Headlight polish'));
+  assert.ok(data.jobs.every((j) => j.messageId === data.message.id), 'every job links to the message');
+
+  // The customer book moved to the bay the worker confirmed.
+  const moved = (await call('GET', `/api/customers?q=HR26BT9001`)).data.customers[0];
+  assert.equal(moved.bay, 'Bay 2');
+  assert.equal(moved.packageId, 3);
+
+  // The count sheet counts the visit on each of the package's services.
+  const counts = (await call('GET', `/api/jobs/counts?customerId=${customer.id}`)).data;
+  assert.equal(counts.package.id, 3);
+  assert.equal(counts.totals.interior, 1);
+  assert.equal(counts.totals.foam, 1);
+  assert.equal(counts.used, 2);
+  assert.equal(counts.remainingByService.interior, 3);
+  assert.equal(counts.remainingByService.waterless, 26);
+
+  // A single-service visit still works the old way.
+  const once = await call('POST', '/api/jobs', {
+    customerId: customer.id,
+    serviceId: interior.id,
+    worker: 'Batch worker',
+  });
+  assert.equal(once.status, 201);
+  assert.ok(once.data.jobs);
+
+  // Empty selection is refused.
+  const nothing = await call('POST', '/api/jobs', { customerId: customer.id });
+  assert.equal(nothing.status, 400);
+});
+
+test('studio sheets: upload, latest list, history and protection', async () => {
+  const up = await call('POST', '/api/sheets', {
+    serviceType: 'waterless',
+    image: PIXEL_PNG,
+  });
+  assert.equal(up.status, 201);
+  assert.match(up.data.sheet.path, /^\/uploads\/sheet-waterless-/);
+
+  const latest = (await call('GET', '/api/sheets')).data.sheets;
+  const water = latest.find((s) => s.serviceType === 'waterless');
+  assert.ok(water, 'the newest waterless sheet is served');
+
+  const history = (await call('GET', '/api/sheets?history=1'.replace('?history=1', '/history'))).data.sheets;
+  assert.ok(history.length >= 1);
+  const badType = await call('POST', '/api/sheets', { serviceType: 'tyre', image: PIXEL_PNG });
+  assert.equal(badType.status, 400);
+
+  // The floor can read the sheets but not upload or delete them.
+  const worker = await call('POST', '/api/auth/login', { phone: '9876510002', pin: '1111' }, { token: null });
+  assert.equal(worker.status, 200);
+  const wToken = worker.data.token;
+  assert.equal((await call('GET', '/api/sheets', undefined, { token: wToken })).status, 200);
+  assert.equal(
+    (await call('POST', '/api/sheets', { serviceType: 'foam', image: PIXEL_PNG }, { token: wToken })).status,
+    403,
+  );
+
+  const savedFile = await fetch(`${base}${up.data.sheet.path}`);
+  assert.equal(savedFile.status, 200, 'the uploaded screenshot is served');
+  assert.equal((await call('DELETE', `/api/sheets/${up.data.sheet.id}`)).status, 200);
+  assert.equal((await fetch(`${base}${up.data.sheet.path}`)).status, 404, 'the file goes with it');
+});
+
+test('the ledger fills itself from the visits', async () => {
+  const { status, data } = await call('GET', '/api/ledger');
+  assert.equal(status, 200);
+  assert.ok(data.days >= 28 && data.days <= 31, 'month length is real');
+  const block = data.blocks.find((b) => b.name === 'Batch Tester');
+  assert.ok(block, 'the customer from the batch test is grouped');
+  assert.equal(block.package.label, 'Package 3');
+  const car = block.cars.find((c) => c.carNumber === 'HR26BT9001');
+  assert.ok(car, 'the car is under its customer');
+  const interiorRow = car.rows.find((r) => r.code === 'interior');
+  assert.equal(interiorRow.total, 2, 'batch + single visit both counted');
+  assert.equal(interiorRow.left, 2, '4 per month minus 2 used');
+  assert.ok(Object.keys(interiorRow.counts).some((day) => interiorRow.counts[day] > 0), 'a day cell has a mark');
+  const customRow = car.rows.find((r) => r.name === 'Headlight polish');
+  assert.ok(customRow, 'custom labels become their own ledger row');
+  assert.equal(customRow.total, 1);
+  assert.equal(block.total, 4);
+});
+
+test('the export token opens the CSV/Excel for scripts without a session', async () => {
+  const tokenInfo = await call('GET', '/api/export/token');
+  assert.equal(tokenInfo.status, 200);
+  assert.ok(tokenInfo.data.token.length >= 32);
+  const url = (path) => `${base}${path}${path.includes('?') ? '&' : '?'}token=${tokenInfo.data.token}`;
+
+  const csv = await fetch(url('/api/export/ledger.csv'));
+  assert.equal(csv.status, 200);
+  const text = await csv.text();
+  assert.ok(text.includes('Batch Tester'));
+  assert.ok(text.split('\r\n').length > 20, 'one row per car per service');
+
+  const xlsx = await fetch(url('/api/export/ledger.xlsx'));
+  assert.equal(xlsx.status, 200);
+  const bytes = Buffer.from(await xlsx.arrayBuffer());
+  assert.equal(bytes.subarray(0, 2).toString('latin1'), 'PK', 'a real zip workbook');
+  const wrong = await fetch(`${base}/api/export/ledger.csv?token=nope`);
+  assert.equal(wrong.status, 401);
+  assert.equal((await fetch(`${base}/api/export/ledger.csv`)).status, 401);
+
+  const customer = (await call('GET', '/api/customers?q=HR26BT9001')).data.customers[0];
+  const historyCsv = await fetch(url(`/api/export/customer/${customer.id}.csv?from=2000-01-01&to=2100-01-01`));
+  const history = await historyCsv.text();
+  assert.ok(history.includes('Interior Cleaning'));
+  const histXlsx = await fetch(url(`/api/export/customer/${customer.id}.xlsx`));
+  assert.equal(histXlsx.status, 200);
+
+  const template = await fetch(url('/api/export/customers-template.xlsx'));
+  assert.equal(template.status, 200);
+
+  const rotated = await call('POST', '/api/export/token/rotate');
+  assert.ok(rotated.data.token !== tokenInfo.data.token, 'rotating issues a fresh token');
+  assert.equal((await fetch(url('/api/export/ledger.csv'))).status, 401, 'the old token is dead');
+});
+
+test('importing a filled Excel brings in customers and their cars', async () => {
+  const csv = [
+    'Parking/Flat,Car Number,Owner Name,Phone,Package (1-4),Time,Notes',
+    'B1-C204,UP16AA0001,Import Tester,+919999888800,2,6-8 AM,wagon',
+    'B1-C204,UP16AA0002,Import Tester,+919999888800,2,6-8 AM,santro',
+    'B2-C105,DL3CI0090,Import Two,+919999888801,4,,swift',
+  ].join('\n');
+  const file = `data:text/csv;base64,${Buffer.from(csv).toString('base64')}`;
+
+  const first = await call('POST', '/api/import/customers', { file });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.inserted.customers, 2);
+  assert.equal(first.data.inserted.cars, 3);
+  assert.equal(first.data.skipped.length, 0);
+
+  // The imported rows look right when read back.
+  const group = (await call('GET', '/api/customers?q=UP16AA0001')).data.customers;
+  assert.equal(group[0].packageId, 2);
+  assert.match(group[0].packageName, /Package 2/);
+  assert.match(group[0].notes, /Time: 6-8 AM/);
+  // One row per car, even when the sheet repeats the same owner.
+  const secondCar = (await call('GET', '/api/customers?q=UP16AA0002')).data.customers;
+  assert.equal(secondCar.length, 1);
+  assert.equal(secondCar[0].phone, group[0].phone, 'same owner, same phone');
+
+  // A bad phone and a package-out-of-range row are reported, not lost.
+  const bad = [
+    ...csv.split('\n'),
+    'B3-N001,MH12ZZ0003,Bad Row,+9112,2,,bad phone',
+    'B3-N001,MH12ZZ0004,Bad Row2,+919999999999,9,,bad package',
+  ].join('\n');
+  const second = await call('POST', '/api/import/customers', { file: `data:text/csv;base64,${Buffer.from(bad).toString('base64')}` });
+  assert.equal(second.status, 200);
+  assert.ok(second.data.skipped.some((s) => /Package/.test(s.reason)));
+  assert.ok(second.data.skipped.some((s) => /phone/i.test(s.reason)));
+
+  // Re-importing the same file updates, never duplicates.
+  const third = await call('POST', '/api/import/customers', { file });
+  assert.equal(third.data.inserted.customers, 0);
+  assert.equal(third.data.inserted.cars, 0);
+  assert.ok(third.data.updated >= 3);
+
+  // Import is owner-only.
+  const worker = await call('POST', '/api/auth/login', { phone: '9876510002', pin: '1111' }, { token: null });
+  assert.equal(
+    (await call('POST', '/api/import/customers', { file }, { token: worker.data.token })).status,
+    403,
+  );
+});

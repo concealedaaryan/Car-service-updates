@@ -1,11 +1,17 @@
 import { Router } from 'express';
 import db from '../db.js';
 import { CUSTOMER_COLS, asBool01, isValidPhone, normalizePhone } from '../util.js';
+import { getPackage } from './packages.js';
 
 const router = Router();
 
 function readBody(body: Record<string, unknown>, fallbackDial: string) {
   const cleans = Number(body.packageCleans);
+  // Package 1–4 dropdown; legacy free-text name + total still accepted.
+  const packageIdRaw = body.packageId;
+  const pkg = packageIdRaw !== undefined && packageIdRaw !== null && packageIdRaw !== ''
+    ? getPackage(Number(packageIdRaw))
+    : undefined;
   return {
     name: String(body.name ?? '').trim() || null,
     phone: normalizePhone(String(body.phone ?? ''), fallbackDial),
@@ -13,8 +19,13 @@ function readBody(body: Record<string, unknown>, fallbackDial: string) {
     bay: String(body.bay ?? '').trim() || null,
     whatsappOptIn: asBool01(body.whatsappOptIn, 1),
     notes: String(body.notes ?? '').trim() || null,
-    packageName: String(body.packageName ?? '').trim() || null,
-    packageCleans: Number.isFinite(cleans) && cleans > 0 ? Math.round(cleans) : null,
+    packageName: pkg ? `${pkg.label} · ${pkg.name}` : String(body.packageName ?? '').trim() || null,
+    packageCleans: pkg
+      ? pkg.waterlessLimit + pkg.interiorLimit + pkg.foamLimit
+      : Number.isFinite(cleans) && cleans > 0
+        ? Math.round(cleans)
+        : null,
+    packageId: pkg ? pkg.id : null,
   };
 }
 
@@ -62,10 +73,10 @@ router.post('/', (req, res) => {
   }
   const info = db
     .prepare(
-      `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes, package_name, package_cleans)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes, package_name, package_cleans, package_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(data.name, data.phone, data.carNumber, data.bay, data.whatsappOptIn, data.notes, data.packageName, data.packageCleans);
+    .run(data.name, data.phone, data.carNumber, data.bay, data.whatsappOptIn, data.notes, data.packageName, data.packageCleans, data.packageId);
   const customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(info.lastInsertRowid);
   res.status(201).json({ customer });
 });
@@ -83,9 +94,9 @@ router.put('/:id', (req, res) => {
   }
   db.prepare(
     `UPDATE customers SET name = ?, phone = ?, car_number = ?, bay = ?, whatsapp_opt_in = ?, notes = ?,
-      package_name = ?, package_cleans = ?, updated_at = datetime('now')
+      package_name = ?, package_cleans = ?, package_id = ?, updated_at = datetime('now')
      WHERE id = ?`,
-  ).run(data.name, data.phone, data.carNumber, data.bay, data.whatsappOptIn, data.notes, data.packageName, data.packageCleans, id);
+  ).run(data.name, data.phone, data.carNumber, data.bay, data.whatsappOptIn, data.notes, data.packageName, data.packageCleans, data.packageId, id);
   const customer = db.prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE id = ?`).get(id);
   res.json({ customer });
 });

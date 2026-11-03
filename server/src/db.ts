@@ -257,6 +257,52 @@ const migrations: Migration[] = [
       for (const c of cars) insertCustomer.run(c[2], c[3], c[1], c[0], c[4], c[5]);
     },
   },
+  {
+    id: 9,
+    name: 'packages 1-4, sheet uploads and batched service jobs',
+    run: (d) => {
+      d.exec(`
+        CREATE TABLE packages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sort INTEGER NOT NULL UNIQUE,
+          label TEXT NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT,
+          waterless_limit INTEGER NOT NULL DEFAULT 0,
+          interior_limit INTEGER NOT NULL DEFAULT 0,
+          foam_limit INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE service_lists (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          service_type TEXT NOT NULL,
+          path TEXT NOT NULL,
+          uploaded_by TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      const cols = d.prepare(`SELECT name FROM pragma_table_info('customers')`).all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'package_id')) {
+        d.exec('ALTER TABLE customers ADD COLUMN package_id INTEGER');
+      }
+      const jobCols = d.prepare(`SELECT name FROM pragma_table_info('jobs')`).all() as { name: string }[];
+      if (!jobCols.some((c) => c.name === 'batch_id')) {
+        d.exec('ALTER TABLE jobs ADD COLUMN batch_id TEXT');
+      }
+      // The four packages from the treatments card. Limits are per service per
+      // month; the owner picks one of these by number on each customer.
+      const count = d.prepare('SELECT COUNT(*) AS c FROM packages').get() as { c: number };
+      if (count.c === 0) {
+        const insert = d.prepare(
+          `INSERT INTO packages (sort, label, name, description, waterless_limit, interior_limit, foam_limit)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        );
+        insert.run(1, 'Package 1', 'Premium Monthly', 'Daily waterless wash & wax incl. glass and tyre polish — 30 waterless washes per month', 30, 0, 0);
+        insert.run(2, 'Package 2', 'Combo Super Saver', '30 waterless washes + wax, plus 4 interior cleanings a month', 30, 4, 0);
+        insert.run(3, 'Package 3', 'Combo Bestselling', '26 waterless washes + wax, 4 interior cleanings and 4 triple foam washes a month', 26, 4, 4);
+        insert.run(4, "Package 4 — King's / Queen's", "King's / Queen's", '26 waterless washes, 30 daily interior cleanings, 4 foam washes and weekly waxing', 26, 30, 4);
+      }
+    },
+  },
 ];
 
 function runMigrations() {

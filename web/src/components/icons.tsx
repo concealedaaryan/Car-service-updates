@@ -22,6 +22,7 @@ import {
   ClipboardText as PhClipboardText,
   CloudSlash as PhCloudSlash,
   Copy as PhCopy,
+  DownloadSimple as PhDownloadSimple,
   GearSix as PhGearSix,
   House as PhHouse,
   Info as PhInfo,
@@ -100,6 +101,7 @@ export const ChevronRight = icon(PhCaretRight);
 export const ClipboardList = icon(PhClipboardText);
 export const CloudOff = icon(PhCloudSlash);
 export const Copy = icon(PhCopy);
+export const Download = icon(PhDownloadSimple);
 export const Delete = icon(PhBackspace);
 export const ExternalLink = icon(PhArrowSquareOut);
 export const Home = icon(PhHouse);
