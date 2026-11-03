@@ -11,7 +11,7 @@ export interface Cell {
   v?: string | number;
   /** Formula body without the leading "=" ("SUM(F4:AJ4)"). */
   f?: string;
-  /** Style index (see stylesXml). 0 plain, 1 header, 2 bold, 3 wrap, 4 gray small, 5 center. */
+  /** Style index (see stylesXml). 0 plain, 1 header, 2 bold, 3 wrap, 4 gray small, 5 center, 6 green header, 7 green small, 8 bordered wrap, 9 bordered center. */
   s?: number;
 }
 
@@ -50,22 +50,27 @@ function escapeXml(text: string): string {
 
 const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
- <fonts count="4">
+ <fonts count="5">
   <font><sz val="11"/><name val="Calibri"/></font>
   <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
   <font><b/><sz val="12"/><name val="Calibri"/></font>
   <font><sz val="10"/><color rgb="FF6B7280"/><name val="Calibri"/></font>
+  <font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
  </fonts>
- <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F2937"/><bgColor indexed="64"/></patternFill></fill></fills>
- <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+ <fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F2937"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF16A34A"/><bgColor indexed="64"/></patternFill></fill></fills>
+ <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFC7CBD4"/></left><right style="thin"><color rgb="FFC7CBD4"/></right><top style="thin"><color rgb="FFC7CBD4"/></top><bottom style="thin"><color rgb="FFC7CBD4"/></bottom><diagonal/></border></borders>
  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
- <cellXfs count="6">
+ <cellXfs count="10">
   <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
   <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
   <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
   <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf>
   <xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0"/>
   <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="center"/></xf>
+  <xf numFmtId="0" fontId="1" fillId="3" borderId="0" xfId="0" applyFill="1" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+  <xf numFmtId="0" fontId="4" fillId="3" borderId="1" xfId="0" applyFill="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf>
+  <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
  </cellXfs>
  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;

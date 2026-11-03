@@ -70,63 +70,103 @@ function monthLabel(month: string): string {
   return `${MONTHS[m - 1]} ${y}`;
 }
 
-/** The Monthly sheet: blocks read top down just like the paper log book. */
+/**
+ * The Monthly sheet printed exactly like the studio's green log book: a green
+ * two-row band (weekday names over the day numbers), the client name and flat
+ * number merged down their rows, the registration split into two cells, the
+ * phone and car mode written once on the first row, and the services as
+ * free-form rows (WWW / Interior / Foam wash / anything) receiving the '1'
+ * day marks.
+ */
 function monthlySheet(month: string, days: number, blocks: ReturnType<typeof ledgerForMonth>['blocks']): SheetBuild {
-  const serviceCols = days; // one column per day
-  const totalCol = 5 + serviceCols; // F..AJ when 31 days
-  const countCol = totalCol + 1;
-  const leftCol = countCol + 2;
-  const widths: number[] = [16, 6, 15, 11, 13];
+  const firstDayCol = 8; // H — days start after the book's left columns
+  const totalCol = firstDayCol + days;
+  const leftCol = totalCol + 1;
+  const widths: number[] = [18, 10, 10, 10, 15, 16, 13];
   for (let d = 1; d <= days; d++) widths.push(4.5);
-  widths.push(7, 7, 4.5, 9);
+  widths.push(7, 9);
 
   const merges: string[] = [];
   const rows: SheetBuild['rows'] = [];
 
-  const title: (Cell | null)[] = [{ v: `Crest Automotive Studio — Monthly ${monthLabel(month)}`, s: 2 }, null, null, null, null];
+  // the green band: weekday names over the day numbers
+  const bandOne: (Cell | null)[] = [
+    { v: 'CLIENT NAME', s: 6 },
+    { v: 'FLAT NUMBER', s: 6 },
+    { v: 'registration number', s: 6 },
+    null,
+    { v: 'phone number', s: 6 },
+    { v: 'car mode', s: 6 },
+    { v: 'service done', s: 6 },
+  ];
   for (let d = 1; d <= days; d++) {
     const wd = WEEKDAYS[new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, d).getDay()];
-    title.push({ v: `${d}\n${wd}`, s: 1 });
+    bandOne.push({ v: wd, s: 7 });
   }
-  title.push({ v: 'Total', s: 1 }, { v: 'Total Count', s: 1 }, null, { v: 'Left No.', s: 1 }, null);
-  rows.push({ h: 30, cells: title });
-  merges.push(`A1:E1`, `${indexToCell(countCol)}1:${indexToCell(countCol + 1)}1`, `${indexToCell(leftCol)}1:${indexToCell(leftCol + 1)}1`);
+  bandOne.push({ v: 'Total', s: 6 }, { v: 'Left No.', s: 6 });
+  rows.push({ h: 22, cells: bandOne });
+  const bandTwo: (Cell | null)[] = [null, null, null, null, null, null, null];
+  for (let d = 1; d <= days; d++) bandTwo.push({ v: d, s: 7 });
+  bandTwo.push(null, null);
+  rows.push({ h: 14, cells: bandTwo });
 
-  const headers: (Cell | null)[] = [{ v: 'Client Name', s: 1 }, { v: 'Bay', s: 1 }, { v: 'Car Number', s: 1 }, { v: 'Model / Notes', s: 1 }, { v: 'Package Done', s: 1 }];
-  for (let d = 0; d < days; d++) headers.push(null);
-  headers.push(null, null, null, null, null);
-  rows.push({ cells: headers });
+  merges.push('A1:A2', 'B1:B2', 'C1:D2', 'E1:E2', 'F1:F2', 'G1:G2');
+  merges.push(
+    `${indexToCell(totalCol)}1:${indexToCell(totalCol)}2`,
+    `${indexToCell(leftCol)}1:${indexToCell(leftCol)}2`,
+  );
 
   for (const block of blocks) {
     const blockRows: number[] = [];
     for (const car of block.cars) {
-      for (const row of car.rows) {
+      car.rows.forEach((row, rowIdx) => {
         const r = rows.length + 1;
         blockRows.push(r);
         const cells: (Cell | null)[] = [
-          { v: `${block.name}${block.phone ? ` — ${block.phone}` : ''}`, s: 3 },
-          { v: block.bay ?? '' },
-          { v: car.carNumber },
-          { v: car.notes ?? '' },
-          { v: row.name, s: 5 },
+          rowIdx === 0 ? { v: block.name, s: 8 } : null,
+          rowIdx === 0 ? { v: block.bay ?? '', s: 8 } : null,
         ];
+        if (rowIdx === 0) {
+          const [regOne, regTwo] = splitPlate(car.carNumber);
+          cells.push({ v: regOne, s: 8 }, regTwo ? { v: regTwo, s: 8 } : null);
+          cells.push({ v: block.phone ? block.phone.replace(/\+/g, '') : '', s: 8 });
+          cells.push({ v: car.notes ?? '', s: 8 });
+        } else {
+          cells.push(null, null, null, null);
+        }
+        cells.push({ v: labelOf(row), s: 9 });
         for (let d = 1; d <= days; d++) {
           const n = row.counts[String(d)] ?? 0;
-          cells.push(n ? { v: n, s: 5 } : null);
+          cells.push(n ? { v: n, s: 9 } : { s: 9 });
         }
-        cells.push({ f: `SUM(F${r}:${indexToCell(totalCol)}${r})`, s: 5 });
-        cells.push(null, null);
-        cells.push(row.left === null || row.limit === null ? null : { v: row.left, s: 5 }, null);
+        cells.push(row.total ? { v: row.total, s: 9 } : { s: 9 });
+        cells.push(row.left === null || row.left === undefined || row.limit === null ? { s: 9 } : { v: row.left, s: 9 });
         rows.push({ cells });
-      }
+      });
     }
-    // block header: client name over its own span
+    // the client's tiled name and flat number spill over all of their rows
     const first = blockRows[0];
-    merges.push(`A${first}:A${blockRows[blockRows.length - 1] ?? first}`);
+    const last = blockRows[blockRows.length - 1] ?? first;
+    merges.push(`A${first}:A${last}`, `B${first}:B${last}`);
     rows.push({ h: 6, cells: [] }); // spacer row between blocks
   }
 
-  return { name: `Monthly ${monthLabel(month)}`.slice(0, 31), widths, rows, merges, freezeRows: 2, freezeCols: 5 };
+  return { name: `Monthly ${monthLabel(month)}`.slice(0, 31), widths, rows, merges, freezeRows: 2, freezeCols: 7 };
+}
+
+/** "HR98C 6293" prints as two registration cells, like the paper book. */
+function splitPlate(carNumber: string): [string, string] {
+  const parts = carNumber.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return [parts[0], parts.slice(1).join('')];
+  return [carNumber.trim(), ''];
+}
+
+/** The book's shorthand: WWW for the waterless wash, plain words otherwise. */
+function labelOf(row: { name: string; code: string | null }): string {
+  if (row.code === 'waterless') return 'WWW';
+  if (row.code === 'interior') return 'Interior';
+  if (row.code === 'foam') return 'Foam wash';
+  return row.name;
 }
 
 function indexToCell(n: number): string {

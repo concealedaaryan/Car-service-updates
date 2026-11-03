@@ -19,6 +19,15 @@ const SHEETS: { type: string; label: string; hue: string }[] = [
   { type: 'foam', label: 'Foam', hue: 'teal' },
 ];
 
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function monthLabel(month: string): string {
+  return `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+}
+
 export default function Home() {
   const { whatsapp } = useApp();
   const { user } = useAuth();
@@ -33,6 +42,7 @@ export default function Home() {
   const [uploadType, setUploadType] = useState<string | null>(null);
   const [history, setHistory] = useState<SheetRow[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [downloadingBook, setDownloadingBook] = useState(false);
   const sheetFileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -105,6 +115,28 @@ export default function Home() {
       void loadSheets();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not remove', 'error');
+    }
+  };
+
+  const bookMonth = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+
+  const downloadBook = async () => {
+    setDownloadingBook(true);
+    try {
+      const month = new Date().toISOString().slice(0, 7);
+      const blob = await api.download(`/api/export/ledger.xlsx?month=${month}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Studio book (${monthLabel(month)}).xlsx`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast('The studio book is downloading.', 'success');
+      successFeedback();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not download the book', 'error');
+    } finally {
+      setDownloadingBook(false);
     }
   };
 
@@ -341,6 +373,33 @@ export default function Home() {
               ))}
             </Section>
           ) : null}
+        </Reveal>
+      ) : null}
+
+      {/* the month's print, styled and filled like the studio's green book */}
+      {isOwner ? (
+        <Reveal delay={150}>
+          <section className="zone" data-hue="amber">
+            <ZoneHead title="The book" meta={bookMonth} />
+            <div className="panel px-4 py-4">
+              <p className="text-[13px] leading-relaxed text-[#4a5468]">
+                The whole month printed like the green studio book — client tiles, split registration numbers,
+                day marks — filled straight from the database, so nobody writes it by hand again.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <Button
+                  data-testid="download-book"
+                  onClick={() => void downloadBook()}
+                  loading={downloadingBook}
+                >
+                  Download the book (Excel)
+                </Button>
+                <Link to="/counts" className="text-[13px] font-bold text-[#0b1220] hover:underline">
+                  Open the counts ledger
+                </Link>
+              </div>
+            </div>
+          </section>
         </Reveal>
       ) : null}
 
