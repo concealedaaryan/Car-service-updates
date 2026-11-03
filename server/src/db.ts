@@ -303,6 +303,47 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    id: 10,
+    name: 'catch-up: older studio books that skipped the bay-flow columns',
+    run: (d) => {
+      // Some databases were built by a variant app whose migration #8 was a
+      // different change, so the log says "applied" while the columns the bay
+      // flow needs were never added. Everything below is guarded and safe to
+      // run on any book — it only fills what is genuinely missing.
+      const hasColumn = (table: string, column: string) =>
+        (d.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as { name: string }[]).some(
+          (c) => c.name === column,
+        );
+      if (!hasColumn('services', 'code')) d.exec(`ALTER TABLE services ADD COLUMN code TEXT`);
+      if (!hasColumn('customers', 'package_name')) d.exec(`ALTER TABLE customers ADD COLUMN package_name TEXT`);
+      if (!hasColumn('customers', 'package_cleans')) d.exec(`ALTER TABLE customers ADD COLUMN package_cleans INTEGER`);
+      if (!hasColumn('jobs', 'custom_label')) d.exec(`ALTER TABLE jobs ADD COLUMN custom_label TEXT`);
+
+      // The floor's four tiles, exactly as migration 8 seeds them.
+      const tiles: [string, string, number, string | null][] = [
+        ['Waterless Wash', 'Waterless spray-and-wipe clean', 1, 'waterless'],
+        ['Triple Foam Wash', 'Triple foam wash and rinse', 2, 'foam'],
+        ['Interior Cleaning', 'Cabin vacuum, wipe and dress', 3, 'interior'],
+        ['Custom', 'Anything else — the worker types what it was', 4, null],
+      ];
+      const findService = d.prepare('SELECT id FROM services WHERE name = ?');
+      const insertService = d.prepare('INSERT INTO services (name, description, active, sort, code) VALUES (?, ?, 1, ?, ?)');
+      for (const [name, description, sort, code] of tiles) {
+        if (!findService.get(name)) insertService.run(name, description, sort, code);
+      }
+      d.prepare(
+        `UPDATE services SET code = CASE name
+          WHEN 'Waterless Wash' THEN 'waterless'
+          WHEN 'Triple Foam Wash' THEN 'foam'
+          WHEN 'Interior Cleaning' THEN 'interior'
+          ELSE code END`,
+      ).run();
+      d.prepare(
+        `UPDATE services SET active = CASE WHEN name IN ('Waterless Wash','Triple Foam Wash','Interior Cleaning','Custom') THEN 1 ELSE 0 END`,
+      ).run();
+    },
+  },
 ];
 
 function runMigrations() {
