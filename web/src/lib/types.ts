@@ -197,6 +197,7 @@ export interface ImportResult {
   inserted: { customers: number; cars: number };
   updated: number;
   skipped: { row: number; reason: string }[];
+  warnings?: { row: number; text: string }[];
   count: number;
 }
 

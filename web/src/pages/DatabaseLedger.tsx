@@ -46,6 +46,7 @@ export default function DatabaseLedger() {
   const [importing, setImporting] = useState(false);
   const [importSummary, setImportSummary] = useState<string | null>(null);
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [importNotices, setImportNotices] = useState<string[]>([]);
 
   const load = useCallback(async (forMonth: string) => {
     setLoading(true);
@@ -112,6 +113,7 @@ export default function DatabaseLedger() {
     setImporting(true);
     setImportSummary(null);
     setImportErrors([]);
+    setImportNotices([]);
     try {
       const reader = new FileReader();
       const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -128,6 +130,9 @@ export default function DatabaseLedger() {
       );
       if (result.skipped.length > 0) {
         setImportErrors(result.skipped.slice(0, 8).map((skip) => `Row ${skip.row}: ${skip.reason}`));
+      }
+      if (result.warnings && result.warnings.length > 0) {
+        setImportNotices(result.warnings.slice(0, 8).map((warn) => `Row ${warn.row}: ${warn.text}`));
       }
       void load(month);
     } catch (err) {
@@ -318,6 +323,15 @@ export default function DatabaseLedger() {
                 <ul className="list-inside list-disc space-y-0.5 text-[12px]">
                   {importErrors.map((err, i) => (
                     <li key={i}>{err}</li>
+                  ))}
+                </ul>
+              </Alert>
+            ) : null}
+            {importNotices.length > 0 ? (
+              <Alert tone="info" title="Imported, but waiting on a phone number">
+                <ul className="list-inside list-disc space-y-0.5 text-[12px]">
+                  {importNotices.map((note, i) => (
+                    <li key={i}>{note}</li>
                   ))}
                 </ul>
               </Alert>

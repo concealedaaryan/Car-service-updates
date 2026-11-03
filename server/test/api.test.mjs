@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { buildWorkbook } from '../dist/xlsx.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serverRoot = path.resolve(here, '..');
@@ -708,6 +709,97 @@ test('importing a filled Excel brings in customers and their cars', async () => 
     (await call('POST', '/api/import/customers', { file }, { token: worker.data.token })).status,
     403,
   );
+});
+
+/** The studio's own book: green tiles, plates split over two cells, free-form service rows. */
+const bookSheets = (extraCar = true) => {
+  const rows = [
+    { cells: [{ v: 'CLIENT NAME', s: 1 }, { v: 'FLAT NUMBER', s: 1 }, { v: 'registration number', s: 1 }, null, { v: 'phone number', s: 1 }, { v: 'car mode', s: 1 }, null, null, null, null, null, null, { v: 'service done', s: 1 }] },
+    { cells: [] },
+    { cells: [null, null, null, null, null, null, null, null, null, null, null, null, null, { v: 1 }, { v: 2 }, { v: 3 }] },
+    { cells: [{ v: 'Mr Aashish Mehra' }, { v: 'C132' }, { v: 'HR98C' }, { v: '6293' }, { v: '1234567890' }, { v: 'MERC E CLASS' }, null, null, null, null, null, null, { v: 'WWW' }] },
+    { cells: [null, null, null, null, null, null, null, null, null, null, null, null, { v: 'Interior' }] },
+    { cells: [null, null, null, null, null, null, null, null, null, null, null, null, { v: 'Foam Wash' }] },
+    { cells: [{ v: 'Avinkash Keshwani' }, { v: 'B292' }, { v: 'HR98C' }, { v: '5440' }, null, null, null, null, null, null, null, null, { v: 'WWW' }] },
+    { cells: [null, null, null, null, null, null, null, null, null, null, null, null, { v: 'Interior' }] },
+    { cells: [null, null, null, null, null, null, null, null, null, null, null, null, { v: 'Other' }] },
+  ];
+  if (extraCar) {
+    rows.push(
+      { cells: [{ v: 'Ashis Dash' }, { v: 'C381' }, { v: 'DL3C' }, { v: 'AB1023' }, { v: '+917777777777' }, { v: 'BMW X1' }, null, null, null, null, null, null, { v: 'WWW' }] },
+      { cells: [null, null, { v: 'UP16' }, { v: 'CD5500' }, null, null, null, null, null, null, null, null, { v: 'WWW' }] },
+      { cells: [null, null, null, null, null, null, null, null, null, null, null, null, { v: 'Interior' }] },
+    );
+  }
+  const merges = ['A1:A2', 'B1:B2', 'C1:D3', 'A4:A6', 'B4:B6'];
+  return buildWorkbook([{ name: 'Book', widths: Array(15).fill(10), rows, merges }]);
+};
+
+test('the studio book imports: merged tiles, split plates, service rows', async () => {
+  const buf = await bookSheets(true);
+  const file = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${buf.toString('base64')}`;
+
+  const first = await call('POST', '/api/import/customers', { file });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.inserted.customers, 3);
+  assert.equal(first.data.inserted.cars, 4);
+  assert.equal(first.data.skipped.length, 0);
+  assert.equal(first.data.warnings.length, 1, 'only the car without a phone warns');
+
+  // The tiles filled their rows: the merged client block reads right.
+  const aashish = (await call('GET', '/api/customers?q=HR98C 6293')).data.customers[0];
+  assert.equal(aashish.name, 'Mr Aashish Mehra');
+  assert.equal(aashish.bay, 'C132');
+  assert.equal(aashish.phone, '+911234567890');
+  assert.match(aashish.notes, /MERC E CLASS/);
+  assert.match(aashish.notes, /Service done: WWW, Interior, Foam Wash/);
+
+  // A block typed once fills down onto its second car.
+  const up = (await call('GET', '/api/customers?q=UP16 CD5500')).data.customers[0];
+  assert.equal(up.name, 'Ashis Dash');
+  assert.equal(up.bay, 'C381');
+  assert.equal(up.phone, '+917777777777');
+  assert.match(up.notes, /Service done: WWW, Interior/);
+
+  // The car without a phone came in anyway — the owner sees the warning.
+  const avinkash = (await call('GET', '/api/customers?q=HR98C 5440')).data.customers[0];
+  assert.equal(avinkash.name, 'Avinkash Keshwani');
+  assert.equal(avinkash.phone, '');
+  await call('DELETE', `/api/customers/${aashish.id}`);
+  await call('DELETE', `/api/customers/${avinkash.id}`);
+  await call('DELETE', `/api/customers/${up.id}`);
+});
+
+test('a merged plate stays one car; re-importing the book only tops up', async () => {
+  const rows = [
+    { cells: [{ v: 'CLIENT NAME', s: 1 }, { v: 'FLAT NUMBER', s: 1 }, { v: 'registration number', s: 1 }, null, { v: 'phone number', s: 1 }, { v: 'car mode', s: 1 }, null, null, null, null, null, null, { v: 'service done', s: 1 }] },
+    { cells: [] },
+    { cells: [] },
+    { cells: [{ v: 'Rohit Verma' }, { v: 'D512' }, { v: 'MH12' }, { v: 'CD7777' }, { v: '9876500001' }, null, null, null, null, null, null, null, { v: 'WWW' }] },
+    { cells: [null, null, null, null, null, null, null, null, null, null, null, null, { v: 'Interior' }] },
+    { cells: [null, null, null, null, null, null, null, null, null, null, null, null, { v: 'Other' }] },
+  ];
+  const buf = await buildWorkbook([
+    { name: 'Book', widths: Array(15).fill(10), rows, merges: ['A4:A6', 'B4:B6', 'C4:C6', 'E4:E6'] },
+  ]);
+  const file = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${buf.toString('base64')}`;
+
+  const first = await call('POST', '/api/import/customers', { file });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.inserted.customers, 1);
+  assert.equal(first.data.inserted.cars, 1);
+  assert.equal(first.data.skipped.length, 0);
+
+  const rohit = (await call('GET', '/api/customers?q=MH12 CD7777')).data.customers[0];
+  assert.equal(rohit.phone, '+919876500001');
+  assert.match(rohit.notes, /Service done: WWW, Interior, Other/);
+
+  const second = await call('POST', '/api/import/customers', { file });
+  assert.equal(second.status, 200);
+  assert.equal(second.data.inserted.customers, 0);
+  assert.equal(second.data.inserted.cars, 0);
+  assert.ok(second.data.updated >= 1, 'the repeat import tops the car up');
+  await call('DELETE', `/api/customers/${rohit.id}`);
 });
 
 test('the floor types a plate by hand: temp cars save, owner details stay hidden', async () => {
