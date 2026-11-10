@@ -421,6 +421,13 @@ router.post('/customers', async (req, res, next) => {
         const rawName = val(cols.name);
         if (rawName) {
           const parsed = splitSchedule(rawName);
+          // A fresh name starts a new tile — reset the tile context so the
+          // previous person's phone/flat never carries into theirs.
+          const incoming = parsed.name || carriedName;
+          if (incoming.replace(/\s+/g, ' ').toLowerCase() !== carriedName.replace(/\s+/g, ' ').toLowerCase()) {
+            curPhone = '';
+            curBays = '';
+          }
           if (parsed.name) carriedName = parsed.name;
           carriedNotes = parsed.notes;
         }
@@ -436,7 +443,11 @@ router.post('/customers', async (req, res, next) => {
               .filter((b) => b && !/^flat\b/i.test(b))
           : [];
         const baysKey = bays.join('|');
-        // Padding row of the same tile: same person, same flat, no new phone.
+        // A tile's padding rows (merged name and flat, no phone of their own)
+        // never file again — the tile's first row, the one holding the phone,
+        // already made the record.
+        if (!phone && curPhone) continue;
+        // The same phone repeated on the same flat is a duplicate line.
         if (phone && phone === curPhone && (baysKey === curBays || bays.length === 0)) continue;
 
         if (bays.length === 0) {
@@ -465,13 +476,21 @@ router.post('/customers', async (req, res, next) => {
           continue;
         }
         const notes = rec.notes || null;
+        // Same person, same flat, seen again — matched by phone when the
+        // sheet has one, by name when it does not.
         const existing = rec.phone
           ? (db
               .prepare(
                 `SELECT id FROM customers WHERE phone = ? AND UPPER(REPLACE(IFNULL(bay,''),' ','')) = ?`,
               )
               .get(rec.phone, normBay(rec.bay)) as { id: number } | undefined)
-          : undefined;
+          : rec.name
+            ? (db
+                .prepare(
+                  `SELECT id FROM customers WHERE TRIM(car_number) = '' AND LOWER(name) = LOWER(?) AND UPPER(REPLACE(IFNULL(bay,''),' ','')) = ?`,
+                )
+                .get(rec.name, normBay(rec.bay)) as { id: number } | undefined)
+            : undefined;
         if (existing) {
           // Same person, same flat, seen again — top up the name and notes.
           db.prepare(

@@ -898,6 +898,9 @@ test('the phone book: flat-only import, no plates, schedule notes, dedupe', asyn
   assert.equal(first.data.skipped.length, 0);
   assert.equal(first.data.warnings.length, 1, 'only PAL, who has no flat yet, warns');
 
+  const aashish = (await call('GET', '/api/customers?q=Aashish Mehra')).data.customers;
+  assert.equal(aashish.length, 1);
+  assert.equal(aashish[0].carNumber, '');
   const mukul = (await call('GET', '/api/customers?q=Mukul')).data.customers[0];
   assert.equal(mukul.name, 'Mukul Kumar', 'the timing rule left the name');
   assert.equal(mukul.carNumber, '', 'plates optional');
@@ -926,7 +929,7 @@ test('the phone book: flat-only import, no plates, schedule notes, dedupe', asyn
   assert.equal(second.data.inserted.cars, 0, 're-import tops up, never duplicates');
   assert.ok(second.data.updated >= 7);
 
-  for (const c of [...sanjay, ...shared, mukul, triputi, pal]) {
+  for (const c of [...aashish, ...sanjay, ...shared, mukul, triputi, pal]) {
     await call('DELETE', `/api/customers/${c.id}`);
   }
 });
@@ -967,4 +970,47 @@ test('the flat flow: one person goes straight in, two people pick by name, blank
   await call('DELETE', `/api/customers/${solo.data.customer.id}`);
   await call('DELETE', `/api/customers/${firstShared.data.customer.id}`);
   await call('DELETE', `/api/customers/${secondShared.data.customer.id}`);
+});
+
+test('the phone book with merged tiles: padding rows never become extra customers', async () => {
+  // Exactly like the real file: the name tile spills over three rows, the
+  // phone sits only on the first, the flat tile spills with it.
+  const rows = [
+    { cells: [{ v: 'CLIENT NAME', s: 1 }, { v: 'phone number', s: 1 }, { v: 'FLAT NUMBER', s: 1 }] },
+    { cells: [] },
+    { cells: [{ v: 'Mr Aashish Mehra' }, { v: '+91 98113 05774' }, { v: 'C132' }] },
+    { cells: [] },
+    { cells: [] },
+    { cells: [{ v: 'Mukul Kumar ( Before 7:30am )' }, { v: '+91 98102 89521' }, { v: 'C121' }] },
+    { cells: [] },
+    { cells: [{ v: 'Quiet Owner' }, null, { v: 'B010' }] },
+    { cells: [] },
+  ];
+  const buf = await buildWorkbook([
+    { name: 'Sheet1', widths: Array(6).fill(12), rows, merges: ['A3:A5', 'C3:C5', 'A6:A7', 'C6:C7', 'A8:A9', 'C8:C9'] },
+  ]);
+  const file = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${buf.toString('base64')}`;
+
+  const first = await call('POST', '/api/import/customers', { file });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.inserted.cars, 3, 'one row per person, not per tile line');
+  assert.equal(first.data.inserted.customers, 3);
+  assert.equal(first.data.warnings.length, 1, 'only the phone-less owner warns');
+
+  const aashish = (await call('GET', '/api/customers?q=Aashish')).data.customers;
+  assert.equal(aashish.length, 1);
+  assert.equal(aashish[0].phone, '+919811305774');
+  assert.equal(aashish[0].bay, 'C132');
+
+  const quiet = (await call('GET', '/api/customers?q=Quiet Owner')).data.customers;
+  assert.equal(quiet.length, 1, 'a phone-less owner still files once, by name');
+  assert.equal(quiet[0].phone, '');
+
+  const second = await call('POST', '/api/import/customers', { file });
+  assert.equal(second.data.inserted.cars, 0, 're-import never duplicates');
+  assert.ok(second.data.updated >= 3);
+
+  for (const c of [...aashish, ...quiet, ...((await call('GET', '/api/customers?q=Mukul')).data.customers)]) {
+    await call('DELETE', `/api/customers/${c.id}`);
+  }
 });
