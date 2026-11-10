@@ -40,9 +40,12 @@ import { cleanPhoneInput } from '../lib/format';
 import TeamTab from './Team';
 import type { Service, WhatsappPublic } from '../lib/types';
 
-const TEMPLATE_TEXT = `Dear customer,
-
-Your car *{{CAR_NUMBER}}* parked in *{{BAY}}* — service *{{SERVICE}}* has been completed.`;
+const TEMPLATE_TEXT = `Good Morning 🌞,
+Your car 🚗 got our full care and attention today, and it's looking spotless.
+✨ Hand-polished for a deep, mirror-like shine
+💧 Waterless wash that protected your paint and saved 200 litres of water
+🛡️ Swirl-free finish, gentle on your paint
+Wishing you a safe drive and a great day ahead! 🙏`;
 
 type Tab = 'whatsapp' | 'services' | 'spreadsheet' | 'team' | 'about';
 

@@ -212,8 +212,7 @@ test('picking a bay on the job keeps the customer book current', async () => {
     photo: PIXEL_PNG,
   });
   assert.equal(job.status, 201);
-  // The message goes out with the bay the worker picked.
-  assert.equal(JSON.parse(job.data.message.params)[1], 'Bay 44');
+  // The approved message has no slots — the bay lives in the book, not the text.
 
   // And the book now says the same.
   const after = (await call('GET', '/api/customers?q=KA04GH3456')).data.customers[0];
@@ -245,9 +244,9 @@ test('the count sheet: day cells fill themselves, totals and package maths', asy
     photo: PIXEL_PNG,
   });
   assert.equal(labelled.status, 201);
-  // The custom tile speaks for itself in the message.
-  assert.match(labelled.data.message.body, /service Polish plus wax has been completed/);
-  assert.deepEqual(JSON.parse(labelled.data.message.params), ['KA11CC0001', 'Bay 11', 'Polish plus wax']);
+  // The approved template has no slots: the body is the same words every time.
+  assert.match(labelled.data.message.body, /got our full care and attention today/);
+  assert.deepEqual(JSON.parse(labelled.data.message.params), []);
 
   const { status, data: sheet } = await call('GET', `/api/jobs/counts?customerId=${customer.id}`);
   assert.equal(status, 200);
@@ -306,13 +305,13 @@ test('creating a job sends (simulates) the WhatsApp message with the right value
   // The customer-facing text is exactly the Meta-approved template.
   assert.ok(
     data.message.body.includes(
-      `Dear customer,\n\nYour car KA01AB1234 parked in Bay 1 - service ${service.name} has been completed.`,
+      `Good Morning 🌞,\nYour car 🚗 got our full care and attention today, and it's looking spotless.\n✨ Hand-polished for a deep, mirror-like shine\n💧 Waterless wash that protected your paint and saved 200 litres of water\n🛡️ Swirl-free finish, gentle on your paint\nWishing you a safe drive and a great day ahead! 🙏`,
     ),
     'message body matches the approved template',
   );
 
-  // The three template parameters, in order: car number, bay, service.
-  assert.deepEqual(JSON.parse(data.message.params), ['KA01AB1234', 'Bay 1', service.name]);
+  // The approved template has no body variables — nothing is filled in.
+  assert.deepEqual(JSON.parse(data.message.params), []);
 
   // The photo is really on disk and served.
   const photo = await fetch(`${base}${data.job.photoPath}`);
@@ -588,7 +587,7 @@ test('one visit with three services becomes one batch and ONE message', async ()
 
   assert.ok(data.message, 'one message went out');
   assert.equal(data.message.state, 'sent');
-  assert.ok(data.message.body.includes('Interior Cleaning + Triple Foam Wash + Headlight polish'));
+  assert.ok(data.message.body.includes('got our full care and attention today'));
   assert.ok(data.jobs.every((j) => j.messageId === data.message.id), 'every job links to the message');
 
   // The customer book moved to the bay the worker confirmed.
@@ -1005,7 +1004,7 @@ test('the flat flow: one person goes straight in, two people pick by name, blank
   );
   assert.equal(soloJob.status, 201);
   assert.equal(soloJob.data.message.state, 'sent');
-  assert.match(soloJob.data.message.body, /Your car\s+parked in Z101/, 'the plate slot stays blank');
+  assert.match(soloJob.data.message.body, /full care and attention/, 'the approved body goes out');
   assert.ok(!('phone' in soloJob.data.customer), 'the floor never sees the number');
 
   // The owner reads back exactly who it went to.

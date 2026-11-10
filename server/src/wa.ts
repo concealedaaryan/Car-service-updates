@@ -22,18 +22,21 @@ export interface SendParams {
 }
 
 /**
- * Message body — must match the Meta-approved template exactly.
- * The three {{...}} placeholders map 1:1 to the WhatsApp template variables,
- * in this order:  {{1}} car number, {{2}} bay, {{3}} service.
+ * Message body — the Meta-approved "waterless" template (English), word for
+ * word. It carries no variables: every customer receives this exact text with
+ * the job's photo as the header image and the studio website button.
  */
-export const MESSAGE_TEMPLATE_TEXT =
-  'Dear customer,\n\nYour car {{CAR_NUMBER}} parked in {{BAY}} - service {{SERVICE}} has been completed.';
+export const MESSAGE_TEMPLATE_TEXT = `Good Morning 🌞,
+Your car 🚗 got our full care and attention today, and it's looking spotless.
+✨ Hand-polished for a deep, mirror-like shine
+💧 Waterless wash that protected your paint and saved 200 litres of water
+🛡️ Swirl-free finish, gentle on your paint
+Wishing you a safe drive and a great day ahead! 🙏`;
 
 /**
- * The plate the customer sees in the message. Cars can sit on file before the
- * owner has typed their plates (the book starts with flats and phones); the
- * approved template always carries the three slots, so a missing plate sends
- * a single space — the slot renders blank, never an API error.
+ * A car can sit on file before the owner has typed its plate; the plate no
+ * longer appears in the message (the approved template has no slots), but the
+ * helper stays for the previews and labels that mention the car.
  */
 export function messageCarNumber(carNumber: string | null | undefined): string {
   return carNumber && carNumber.trim() ? carNumber.trim() : ' ';
@@ -47,9 +50,9 @@ export function fillTemplate(text: string, p: SendParams): string {
     .replaceAll('{{CUSTOMER_NAME}}', p.name?.trim() || 'Customer');
 }
 
-/** The ordered template parameters sent to the Cloud API. */
-export function templateParams(p: SendParams): string[] {
-  return [messageCarNumber(p.carNumber), p.bay && p.bay.trim() ? p.bay.trim() : 'your bay', p.serviceName];
+/** The approved template has no body variables — nothing is filled in. */
+export function templateParams(_p: SendParams): string[] {
+  return [];
 }
 
 /**
@@ -64,7 +67,6 @@ export function templateParams(p: SendParams): string[] {
  */
 export async function sendTheMessage(p: SendParams): Promise<SendResult> {
   const cfg = getWhatsappConfig();
-  const params = templateParams(p);
 
   if (cfg.mode === 'simulator') {
     return {
@@ -88,12 +90,12 @@ export async function sendTheMessage(p: SendParams): Promise<SendResult> {
   }
 
   const url = `https://graph.facebook.com/${cfg.graphVersion}/${cfg.phoneNumberId}/messages`;
-  const components: Record<string, unknown>[] = [
-    { type: 'body', parameters: params.map((text) => ({ type: 'text', text })) },
-  ];
-  // The approved template carries an image header — its photo must be sent
-  // every time, otherwise Meta answers "header: Format mismatch".
-  if (p.photoUrl) components.unshift({ type: 'header', parameters: [{ type: 'image', image: { link: p.photoUrl } }] });
+  // The approved template's only variable part is the image header — the car
+  // photo. Its link must be sent every time, otherwise Meta answers
+  // "header: Format mismatch". The body text and website button live in the
+  // template itself and are sent by Meta unchanged.
+  const components: Record<string, unknown>[] = [];
+  if (p.photoUrl) components.push({ type: 'header', parameters: [{ type: 'image', image: { link: p.photoUrl } }] });
   const payload = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
