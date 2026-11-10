@@ -175,9 +175,9 @@ const port = Number(process.env.PORT ?? 4000);
 const server = app.listen(port, '0.0.0.0', () => {
   const cfg = getWhatsappConfig();
   // The hint stays until the owner replaces the PIN the studio was seeded with.
-  const admin = db.prepare(`SELECT pin_hash AS pinHash, phone FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as
-    | { pinHash: string; phone: string | null }
-    | undefined;
+  const admin = db
+    .prepare(`SELECT pin_hash AS pinHash, username, phone FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`)
+    .get() as { pinHash: string; username: string | null; phone: string | null } | undefined;
   const firstRun = admin ? verifyPin('1234', admin.pinHash) : false;
   const lines = [
     '',
@@ -186,7 +186,7 @@ const server = app.listen(port, '0.0.0.0', () => {
     `  WhatsApp:   ${cfg.mode}${cfg.mode === 'live' && !cfg.configured ? '  (NOT CONFIGURED — open Settings → WhatsApp)' : ''}`,
     `  Sign in:    ${
       firstRun
-        ? `Owner · ${admin?.phone ? `+91 ${admin.phone}` : 'no number yet'} · PIN 1234  (change it in Settings → Team)`
+        ? `Owner · ${admin?.username ?? (admin?.phone ? `+91 ${admin.phone}` : 'no username yet')} · PIN 1234  (change it in Settings → Team)`
         : 'use a studio account'
     }`,
     `  Data:       ${path.dirname(uploadsDir())}`,

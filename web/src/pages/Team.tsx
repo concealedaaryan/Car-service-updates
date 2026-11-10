@@ -119,16 +119,20 @@ export default function TeamTab() {
                 </p>
                 <p
                   className={`mt-1.5 font-mono text-[12px] tracking-[0.02em] ${
-                    person.phone ? 'text-[#4a5468]' : 'font-semibold text-[#b45309]'
+                    person.username || person.phone ? 'text-[#4a5468]' : 'font-semibold text-[#b45309]'
                   }`}
                 >
-                  {person.phone ? `+91 ${person.phone}` : 'No number yet — cannot sign in'}
+                  {person.username
+                    ? person.username
+                    : person.phone
+                      ? `+91 ${person.phone}`
+                      : 'No username yet — cannot sign in'}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setResetFor(person)}
-                aria-label={`Change the PIN or number for ${person.name}`}
+                aria-label={`Change the sign-in for ${person.name}`}
                 className="hit rounded-full p-2 text-[#4a5468] transition hover:bg-[rgba(11,18,32,0.05)] hover:text-[#0b1220]"
               >
                 <KeyRound size={17} strokeWidth={1.9} />
@@ -183,6 +187,7 @@ function AddAccountSheet({
   const { toast } = useToast();
   const [name, setName] = useState('');
   const [role, setRole] = useState<SessionUser['role']>('worker');
+  const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [saving, setSaving] = useState(false);
@@ -191,6 +196,7 @@ function AddAccountSheet({
     if (open) {
       setName('');
       setRole('worker');
+      setUsername('');
       setPhone('');
       setPin('');
     }
@@ -198,12 +204,19 @@ function AddAccountSheet({
 
   const save = async () => {
     const digits = phone.replace(/\D/g, '').slice(-10);
+    const handle = username.trim();
     if (!name.trim()) return toast('Give the account a name', 'error');
-    if (digits.length !== 10) return toast('The phone number must have 10 digits', 'error');
-    if (!/^\d{4,8}$/.test(pin)) return toast('The PIN must be 4 to 8 digits', 'error');
+    if (!handle && digits.length !== 10) return toast('Give a username or a 10-digit phone number', 'error');
+    if (!/^\d{4,12}$/.test(pin)) return toast('The password must be 4 to 12 digits', 'error');
     setSaving(true);
     try {
-      const result = await api.users.create({ name: name.trim(), role, phone: digits, pin });
+      const result = await api.users.create({
+        name: name.trim(),
+        role,
+        username: handle || undefined,
+        phone: !handle && digits.length === 10 ? digits : undefined,
+        pin,
+      });
       await onSaved(result.user.name);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not add the account', 'error');
@@ -236,25 +249,41 @@ function AddAccountSheet({
         </Field>
 
         <Field
-          label="Phone number"
-          htmlFor="account-phone"
-          hint="This is what they type on the studio phone to sign in."
+          label="Username"
+          htmlFor="account-username"
+          hint="What they type on the studio phone to sign in — leave empty to use a phone number instead."
         >
-          <div className="relative">
-            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[14px] font-semibold text-[#4a5468]">
-              +91
-            </span>
-            <input
-              id="account-phone"
-              className="input pl-14 font-mono"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="98765 10004"
-              value={phone}
-              onChange={(event) => setPhone(event.target.value.replace(/[^\d\s]/g, '').slice(0, 14))}
-            />
-          </div>
+          <input
+            id="account-username"
+            className="input font-mono"
+            inputMode="text"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="e.g. crest@photo"
+            value={username}
+            onChange={(event) => setUsername(event.target.value.replace(/\s/g, '').slice(0, 30))}
+          />
         </Field>
+
+        {username.trim() ? null : (
+          <Field label="Phone number" htmlFor="account-phone" hint="Only used to sign in — customers never see it.">
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[14px] font-semibold text-[#4a5468]">
+                +91
+              </span>
+              <input
+                id="account-phone"
+                className="input pl-14 font-mono"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="98765 10004"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value.replace(/[^\d\s]/g, '').slice(0, 14))}
+              />
+            </div>
+          </Field>
+        )}
 
         <div>
           <span className="label">What can they do?</span>
@@ -273,16 +302,16 @@ function AddAccountSheet({
           </p>
         </div>
 
-        <Field label="PIN (4–8 digits)" htmlFor="account-pin" hint="They type this on the studio phone to sign in.">
+        <Field label="Password (4–12 digits)" htmlFor="account-pin" hint="They type this on the studio phone to sign in.">
           <input
             id="account-pin"
-            className="input tracking-[0.35em]"
+            className="input tracking-[0.2em]"
             inputMode="numeric"
             autoComplete="off"
-            maxLength={8}
+            maxLength={12}
             placeholder="••••"
             value={pin}
-            onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
+            onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 12))}
           />
         </Field>
       </div>
@@ -301,27 +330,35 @@ function PinSheet({
 }) {
   const { toast } = useToast();
   const [pin, setPin] = useState('');
+  const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (person) {
       setPin('');
-      setPhone(person.phone ?? '');
+      setUsername(person.username ?? '');
+      setPhone(person.username ? '' : (person.phone ?? ''));
       setSaving(false);
     }
   }, [person]);
 
   const save = async () => {
     if (!person) return;
+    const handle = username.trim();
     const digits = phone.replace(/\D/g, '').slice(-10);
-    const phoneChanged = digits !== (person.phone ?? '');
-    if (digits.length !== 10) return toast('The phone number must have 10 digits', 'error');
-    if (pin && !/^\d{4,8}$/.test(pin)) return toast('The PIN must be 4 to 8 digits', 'error');
-    if (!pin && !phoneChanged) return onClose();
+    const usernameChanged = handle !== (person.username ?? '');
+    const phoneChanged = !handle && digits !== (person.phone ?? '');
+    if (!handle && digits.length !== 10) return toast('Give a username or a 10-digit phone number', 'error');
+    if (pin && !/^\d{4,12}$/.test(pin)) return toast('The password must be 4 to 12 digits', 'error');
+    if (!pin && !usernameChanged && !phoneChanged) return onClose();
     setSaving(true);
     try {
-      const patch: { phone?: string; pin?: string } = {};
+      const patch: { username?: string; phone?: string; pin?: string } = {};
+      if (usernameChanged) {
+        patch.username = handle;
+        patch.phone = '';
+      }
       if (phoneChanged) patch.phone = digits;
       if (pin) patch.pin = pin;
       await api.users.update(person.id, patch);
@@ -332,49 +369,93 @@ function PinSheet({
     }
   };
 
+  const remove = async () => {
+    if (!person) return;
+    if (!window.confirm(`Remove ${person.name}'s sign-in? They will be signed out everywhere.`)) return;
+    setSaving(true);
+    try {
+      await api.users.remove(person.id);
+      await onSaved(person.name);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not remove the account', 'error');
+      setSaving(false);
+    }
+  };
+
   return (
     <Sheet
       open={person !== null}
       onClose={onClose}
       title={person ? `Sign-in for ${person.name}` : 'Sign-in'}
       footer={
-        <Button size="lg" className="w-full" onClick={() => void save()} loading={saving}>
-          Save sign-in
-        </Button>
+        <div className="flex flex-col gap-2">
+          <Button size="lg" className="w-full" onClick={() => void save()} loading={saving}>
+            Save sign-in
+          </Button>
+          <Button
+            size="lg"
+            variant="secondary"
+            className="w-full text-[#b91c1c]"
+            onClick={() => void remove()}
+            disabled={saving}
+          >
+            Remove account
+          </Button>
+        </div>
       }
     >
       <div className="space-y-4">
-        <Field label="Phone number" htmlFor="reset-phone" hint="Leave the PIN empty to change only the number.">
-          <div className="relative">
-            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[14px] font-semibold text-[#4a5468]">
-              +91
-            </span>
-            <input
-              id="reset-phone"
-              className="input pl-14 font-mono"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="98765 10005"
-              value={phone}
-              onChange={(event) => setPhone(event.target.value.replace(/[^\d\s]/g, '').slice(0, 14))}
-            />
-          </div>
+        <Field
+          label="Username"
+          htmlFor="reset-username"
+          hint="What they type to sign in — leave empty to use a phone number instead."
+        >
+          <input
+            id="reset-username"
+            className="input font-mono"
+            inputMode="text"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="e.g. crest@photo"
+            value={username}
+            onChange={(event) => setUsername(event.target.value.replace(/\s/g, '').slice(0, 30))}
+          />
         </Field>
 
+        {username.trim() ? null : (
+          <Field label="Phone number" htmlFor="reset-phone" hint="Only used to sign in — customers never see it.">
+            <div className="relative">
+              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[14px] font-semibold text-[#4a5468]">
+                +91
+              </span>
+              <input
+                id="reset-phone"
+                className="input pl-14 font-mono"
+                inputMode="tel"
+                autoComplete="tel"
+                placeholder="98765 10005"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value.replace(/[^\d\s]/g, '').slice(0, 14))}
+              />
+            </div>
+          </Field>
+        )}
+
         <Field
-          label="New PIN (4–8 digits)"
+          label="New password (4–12 digits)"
           htmlFor="reset-pin"
-          hint="A new PIN or number signs this person out everywhere else."
+          hint="A new password or username signs this person out everywhere else."
         >
           <input
             id="reset-pin"
-            className="input tracking-[0.35em]"
+            className="input tracking-[0.2em]"
             inputMode="numeric"
             autoComplete="new-password"
-            maxLength={8}
+            maxLength={12}
             placeholder="••••"
             value={pin}
-            onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
+            onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 12))}
           />
         </Field>
       </div>

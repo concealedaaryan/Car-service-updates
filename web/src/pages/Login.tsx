@@ -7,13 +7,13 @@ import { pressFeedback, successFeedback, warningFeedback } from '../lib/haptics'
 
 /**
  * The lock screen. One phone sits on the studio counter, so signing in is the
- * studio's own version of a standard sign-in: the number decides whose account
- * it is, the PIN decides what opens. The server holds both — nothing about who
- * works here is visible until the number and PIN match.
+ * studio's own version of a standard sign-in: the username decides whose
+ * account it is, the password decides what opens. The server holds both —
+ * nothing about who works here is visible until the sign-in matches.
  */
 export default function Login() {
   const { signIn } = useAuth();
-  const [phone, setPhone] = useState('');
+  const [handle, setHandle] = useState('');
   const [pin, setPin] = useState('');
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -21,7 +21,8 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [shake, setShake] = useState(false);
 
-  const digits = phone.replace(/\D/g, '').slice(-10);
+  const identifier = handle.trim();
+  const allDigits = /^\d+$/;
 
   const refuse = (message: string, tone: 'error' | 'warning' = 'error') => {
     warningFeedback();
@@ -34,21 +35,22 @@ export default function Login() {
     event.preventDefault();
     if (busy) return;
 
-    if (digits.length < 10) {
-      return refuse('Type the 10-digit phone number this account signs in with.');
+    if (!identifier || (allDigits.test(identifier) && identifier.replace(/\D/g, '').length < 10)) {
+      return refuse('Type the username (or 10-digit phone number) this account signs in with.');
     }
     if (pin.length < 4) {
-      return refuse('The PIN is 4 to 8 digits — the number the owner gave you.');
+      return refuse('The password is 4 to 12 digits — the one the owner gave you.');
     }
 
     setBusy(true);
     setError(null);
     try {
-      await signIn(digits, pin);
+      // Digits mean a phone sign-in; anything else is a username.
+      await signIn(allDigits.test(identifier) ? identifier.replace(/\D/g, '').slice(-10) : identifier, pin);
       successFeedback();
     } catch (err) {
-      // A wrong PIN is cleared so the next try starts from the digits; the
-      // number stays, because that part was almost certainly right.
+      // A wrong password is cleared so the next try starts from the digits; the
+      // username stays, because that part was almost certainly right.
       setPin('');
       refuse(
         err instanceof Error ? err.message : 'Could not sign in. Try again.',
@@ -86,7 +88,7 @@ export default function Login() {
             Sign in
           </h1>
           <p className="mt-2 text-[14px] leading-relaxed text-[#4a5468]">
-            Use the phone number the studio has on file. The PIN decides what opens — the floor screens, or everything.
+            Use the username the studio gave you. The password decides what opens — the floor screens, or everything.
           </p>
 
           <form className="mt-6" onSubmit={submit} noValidate>
@@ -95,36 +97,35 @@ export default function Login() {
               onAnimationEnd={() => setShake(false)}
             >
               <div className="space-y-4 p-4">
-                <Field label="Phone number" htmlFor="signin-phone">
+                <Field label="Username" htmlFor="signin-username">
                   <div className="relative">
-                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[14px] font-semibold text-[#4a5468]">
-                      +91
-                    </span>
                     <input
-                      id="signin-phone"
-                      className="input pl-14 font-mono text-[16px] tracking-[0.02em]"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      placeholder="98765 10001"
-                      value={phone}
-                      onChange={(event) => setPhone(event.target.value.replace(/[^\d\s+()-]/g, '').slice(0, 16))}
+                      id="signin-username"
+                      className="input font-mono text-[16px] tracking-[0.02em]"
+                      inputMode="text"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="crest@photo"
+                      value={handle}
+                      onChange={(event) => setHandle(event.target.value.slice(0, 40))}
                       disabled={busy}
                     />
                   </div>
                 </Field>
 
-                <Field label="PIN" htmlFor="signin-pin">
+                <Field label="Password" htmlFor="signin-pin">
                   <div className="relative">
                     <input
                       id="signin-pin"
-                      className="input pr-20 font-mono text-[16px] tracking-[0.35em]"
+                      className="input pr-20 font-mono text-[16px] tracking-[0.2em]"
                       type={showPin ? 'text' : 'password'}
                       inputMode="numeric"
                       autoComplete="current-password"
-                      maxLength={8}
+                      maxLength={12}
                       placeholder="••••"
                       value={pin}
-                      onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                      onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 12))}
                       disabled={busy}
                     />
                     <button
@@ -158,7 +159,7 @@ export default function Login() {
           </form>
 
           <p className="mt-4 text-center text-[12px] leading-relaxed text-[#4a5468]">
-            Forgotten your PIN? The owner sets a new one in Settings → Team.
+            Forgotten your password? The owner sets a new one in Settings → Team.
           </p>
         </div>
       </main>

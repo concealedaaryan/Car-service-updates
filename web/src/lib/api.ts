@@ -125,11 +125,11 @@ export interface ServiceInput {
 
 export const api = {
   auth: {
-    /** The number and PIN are the whole sign-in — the server decides the role. */
-    login: (phone: string, pin: string) =>
+    /** The username and password are the whole sign-in — the server decides the role. */
+    login: (username: string, pin: string) =>
       request<{ token: string; user: SessionUser }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ phone, pin }),
+        body: JSON.stringify({ username, pin }),
       }),
     me: () => request<{ user: SessionUser }>('/api/auth/me'),
     logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
@@ -137,12 +137,20 @@ export const api = {
 
   users: {
     list: () => request<{ users: StudioUser[] }>('/api/users'),
-    create: (body: { name: string; role: SessionUser['role']; phone: string; pin: string }) =>
+    create: (body: { name: string; role: SessionUser['role']; username?: string; phone?: string; pin: string }) =>
       request<{ user: StudioUser }>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
     update: (
       id: number,
-      body: { name?: string; role?: SessionUser['role']; phone?: string; pin?: string; active?: boolean },
+      body: {
+        name?: string;
+        role?: SessionUser['role'];
+        username?: string;
+        phone?: string;
+        pin?: string;
+        active?: boolean;
+      },
     ) => request<{ user: StudioUser }>(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    remove: (id: number) => request<{ ok: boolean }>(`/api/users/${id}`, { method: 'DELETE' }),
   },
 
   bootstrap: () => request<BootstrapData>('/api/bootstrap'),

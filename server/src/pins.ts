@@ -18,7 +18,12 @@ export function verifyPin(pin: string, stored: string): boolean {
   return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
 }
 
-/** 4–8 digits — long enough to matter, short enough to type with gloves on. */
+/** 4–12 digits — short enough to type with gloves on, long enough for a real password. */
 export function isValidPin(pin: unknown): pin is string {
-  return typeof pin === 'string' && /^\d{4,8}$/.test(pin.trim());
+  return typeof pin === 'string' && /^\d{4,12}$/.test(pin.trim());
+}
+
+/** A username: letters, digits and @ . _ - — 3 to 30 characters. */
+export function isValidUsername(username: unknown): username is string {
+  return typeof username === 'string' && /^[a-zA-Z0-9@._-]{3,30}$/.test(username.trim());
 }

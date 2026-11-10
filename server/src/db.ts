@@ -344,6 +344,18 @@ const migrations: Migration[] = [
       ).run();
     },
   },
+  {
+    id: 11,
+    name: 'sign in with a username',
+    run: (d) => {
+      const columns = d.prepare(`SELECT name FROM pragma_table_info('users')`).all() as { name: string }[];
+      if (!columns.some((column) => column.name === 'username')) {
+        d.exec('ALTER TABLE users ADD COLUMN username TEXT');
+      }
+      // Usernames are unique when set; accounts can still sign in by phone.
+      d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL');
+    },
+  },
 ];
 
 function runMigrations() {

@@ -114,7 +114,7 @@ test('the app stays locked until someone signs in', async () => {
 
   const wrong = await call('POST', '/api/auth/login', { phone: '9876510001', pin: '9999' }, { token: null });
   assert.equal(wrong.status, 401);
-  assert.match(wrong.data.error, /wrong pin/i);
+  assert.match(wrong.data.error, /wrong password/i);
 
   // A country code and spaces are the same person as the bare number.
   const right = await call('POST', '/api/auth/login', { phone: '+91 98765 10001', pin: '1234' }, { token: null });
@@ -485,6 +485,51 @@ test('the owner manages who can sign in, and the last owner cannot be removed', 
   const owner = (await call('GET', '/api/users')).data.users.find((user) => user.role === 'admin');
   assert.equal((await call('PATCH', `/api/users/${owner.id}`, { role: 'worker' })).status, 409);
   assert.equal((await call('PATCH', `/api/users/${owner.id}`, { active: false })).status, 409);
+});
+
+test('accounts sign in with a username and a long password, and can be removed', async () => {
+  const created = await call('POST', '/api/users', {
+    name: 'Crest Photo',
+    role: 'worker',
+    username: 'crest@photo',
+    pin: '9871610952',
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.user.username, 'crest@photo');
+
+  // Username sign-in, case-insensitively and with padding around it.
+  const signedIn = await call(
+    'POST',
+    '/api/auth/login',
+    { username: ' CREST@PHOTO ', pin: '9871610952' },
+    { token: null },
+  );
+  assert.equal(signedIn.status, 200);
+  assert.equal(signedIn.data.user.name, 'Crest Photo');
+
+  // A wrong password is refused; the phone path still works for accounts that have one.
+  assert.equal(
+    (await call('POST', '/api/auth/login', { username: 'crest@photo', pin: '1111111111' }, { token: null })).status,
+    401,
+  );
+  assert.equal((await call('POST', '/api/auth/login', { username: 'ghost@photo', pin: '12345678' }, { token: null })).status, 401);
+
+  // Usernames are unique, badly shaped ones are refused, and the phone can be left off entirely.
+  assert.equal(
+    (await call('POST', '/api/users', { name: 'Twin', username: 'CREST@photo', pin: '1234' })).status,
+    409,
+  );
+  assert.equal((await call('POST', '/api/users', { name: 'Odd', username: 'has space', pin: '1234' })).status, 400);
+
+  // Switch the account back on and remove it — the owner's own account stays.
+  const again = (await call('GET', '/api/users')).data.users.find((user) => user.username === 'crest@photo');
+  assert.equal((await call('DELETE', `/api/users/${again.id}`)).status, 200);
+  assert.equal(
+    (await call('POST', '/api/auth/login', { username: 'crest@photo', pin: '9871610952' }, { token: null })).status,
+    401,
+  );
+  const owner = (await call('GET', '/api/users')).data.users.find((user) => user.role === 'admin');
+  assert.equal((await call('DELETE', `/api/users/${owner.id}`)).status, 409);
 });
 
 /* ------------------------------------------------------------------ */

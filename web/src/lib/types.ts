@@ -219,7 +219,9 @@ export interface SessionUser {
 
 /** A sign-in account, as the owner sees it in Settings → Team. */
 export interface StudioUser extends SessionUser {
-  /** The ten digits this account signs in with. */
+  /** How the account signs in — a username, or the ten digits of its phone. */
+  username: string | null;
+  /** The ten digits this account signs in with, when it has no username. */
   phone: string | null;
   active: number;
   createdAt: string;
