@@ -439,7 +439,7 @@ router.post('/customers', async (req, res, next) => {
         const bays = bayRaw
           ? bayRaw
               .split(/[;,/]+/)
-              .map((b) => b.replace(/\s+/g, ' ').trim())
+              .map((b) => b.replace(/\s+/g, ' ').trim().replace(/\.0$/, ''))
               .filter((b) => b && !/^flat\b/i.test(b))
           : [];
         const baysKey = bays.join('|');
