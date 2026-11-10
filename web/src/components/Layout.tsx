@@ -93,17 +93,35 @@ export default function Layout() {
               )}
               {/* The floor gets one extra screen: the package count sheet. */}
               {isWorker ? (
-                <NavLink
-                  to="/counts"
-                  className={({ isActive }) =>
-                    `chip${isActive ? ' bg-[var(--hue-tint)] text-[var(--hue)] font-bold' : ''}`
-                  }
-                  data-hue="teal"
-                  data-testid="worker-counts-link"
-                >
-                  <ChartBar size={13} />
-                  Counts
-                </NavLink>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pressFeedback();
+                      // Back to the landing screen — and if a half-started
+                      // update is sitting there, clear it on arrival.
+                      navigate('/');
+                      window.dispatchEvent(new Event('dsu:home'));
+                    }}
+                    className="chip"
+                    data-hue="blue"
+                    data-testid="worker-home-link"
+                  >
+                    <Home size={13} />
+                    Home
+                  </button>
+                  <NavLink
+                    to="/counts"
+                    className={({ isActive }) =>
+                      `chip${isActive ? ' bg-[var(--hue-tint)] text-[var(--hue)] font-bold' : ''}`
+                    }
+                    data-hue="teal"
+                    data-testid="worker-counts-link"
+                  >
+                    <ChartBar size={13} />
+                    Counts
+                  </NavLink>
+                </>
               ) : null}
               <button
                 type="button"

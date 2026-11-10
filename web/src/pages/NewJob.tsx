@@ -148,6 +148,14 @@ export default function NewJob() {
       .finally(() => setBaysLoading(false));
   }, []);
 
+  // The header's Home button: a straight redirect back to this screen, with
+  // whatever half-started update was sitting here cleared away.
+  useEffect(() => {
+    const goHome = () => reset();
+    window.addEventListener('dsu:home', goHome);
+    return () => window.removeEventListener('dsu:home', goHome);
+  });
+
   // Debounced search fallback by name, car number, bay or phone.
   useEffect(() => {
     const term = query.trim();
