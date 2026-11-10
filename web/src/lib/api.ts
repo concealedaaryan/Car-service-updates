@@ -35,12 +35,12 @@ export class ApiError extends Error {
 const TOKEN_KEY = 'dsu.token';
 
 /**
- * Where the API lives. Empty means "the same origin as this page" — how the app
- * runs when the server serves the built web app itself. Set VITE_API_BASE when
- * the web app is hosted apart from the API (web on Vercel, API on its own
- * host), e.g. VITE_API_BASE=https://api.studio.example.com
+ * Where the API lives. Empty means "the same origin as this page" — how the
+ * app runs when the server serves the built web app itself (start.bat opens
+ * http://localhost:4000, and the API is right there). The Vercel build sets
+ * VITE_API_BASE (see web/vercel.json) to point at the hosted API.
  */
-export const API_BASE = (import.meta.env.VITE_API_BASE ?? 'https://car-service-updates-production.up.railway.app').replace(/\/+$/, '');
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '');
 
 /** An absolute URL for a file the API serves — the job photos live under /uploads. */
 export function mediaUrl(path: string | null | undefined): string {

@@ -24,11 +24,19 @@ import { SERVICE_COLS } from './util.js';
 const app = express();
 app.disable('x-powered-by');
 
-// CORS: same-origin by default; set CORS_ORIGIN for a separately hosted web app.
-const corsOrigins = (process.env.CORS_ORIGIN ?? '')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
+// CORS: same-origin needs nothing, so the list only matters for pages hosted
+// apart from the API — the Vercel build (set CORS_ORIGIN for it) and local
+// dev servers, which are always allowed.
+const corsOrigins = [
+  ...(process.env.CORS_ORIGIN ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+  'http://localhost:4000',
+  'http://127.0.0.1:4000',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
 app.use(cors(corsOrigins.length ? { origin: corsOrigins } : {}));
 
 // Photos travel as base64 data URLs so the worker flow works offline — hence the generous limit.
