@@ -1,0 +1,22 @@
+{
+  "name": "detailing-studio-updates",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Car detailing studio update system — worker submits an after-service photo + service, customer gets a WhatsApp message.",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "install:all": "npm install",
+    "build": "npm run build -w server && npm run build -w web",
+    "start": "npm run start -w server",
+    "dev": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "test": "npm run build -w server && node --test \"server/test/*.test.mjs\"",
+    "smoke": "node server/test/smoke.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

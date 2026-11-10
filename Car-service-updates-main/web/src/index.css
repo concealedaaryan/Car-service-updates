@@ -1,0 +1,671 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Paint Bay — the studio's colour deck, in daylight.
+ *
+ * There is no dark theme and no dark surface in this app. Hierarchy comes from
+ * colour: every section is a tinted zone of its own hue, holding white panels.
+ * A hue is only ever used to do a job — a zone's identity, or a state.
+ */
+:root {
+  /* Structure */
+  --bench: #edf0f5;
+  --pure: #ffffff;
+  --ink: #0b1220;
+  --ink-2: #4a5468;
+  --hairline: rgba(11, 18, 32, 0.1);
+
+  /* The colour deck: a deep for labels, swatches and actions, a tint for bands */
+  --deck-teal: #0f766e;
+  --deck-teal-tint: #e4f3f0;
+  --deck-blue: #1d4ed8;
+  --deck-blue-tint: #e8eefc;
+  --deck-amber: #b45309;
+  --deck-amber-tint: #fbf0e0;
+  --deck-emerald: #047857;
+  --deck-emerald-tint: #e6f4ec;
+  --deck-rose: #be123c;
+  --deck-rose-tint: #fbe9ee;
+
+  /* Default hue for anything that does not declare one */
+  --hue: var(--deck-teal);
+  --hue-tint: var(--deck-teal-tint);
+
+  /* The curves this app moves on — never the browser default ease. */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Every hue is declared once, and every hue-driven piece reads it from here. */
+[data-hue='teal'] {
+  --hue: var(--deck-teal);
+  --hue-tint: var(--deck-teal-tint);
+}
+[data-hue='blue'] {
+  --hue: var(--deck-blue);
+  --hue-tint: var(--deck-blue-tint);
+}
+[data-hue='amber'] {
+  --hue: var(--deck-amber);
+  --hue-tint: var(--deck-amber-tint);
+}
+[data-hue='emerald'] {
+  --hue: var(--deck-emerald);
+  --hue-tint: var(--deck-emerald-tint);
+}
+[data-hue='rose'] {
+  --hue: var(--deck-rose);
+  --hue-tint: var(--deck-rose-tint);
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    /* taps paint the button, not a grey flash over it */
+    -webkit-tap-highlight-color: transparent;
+    color-scheme: light;
+    /* no rubber-banding the whole page behind the app */
+    overscroll-behavior-y: none;
+  }
+  body {
+    @apply text-[#0b1220] antialiased;
+    background-color: var(--bench);
+    background-image: radial-gradient(90% 55% at 50% 0%, #ffffff 0%, rgba(255, 255, 255, 0) 68%);
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+    font-family: 'Archivo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    /* keep content clear of the phone's home indicator */
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* 16px inputs stop iOS from zooming when a field is focused */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  /* kills the double-tap zoom delay on every control */
+  a,
+  button,
+  select,
+  label,
+  [role='button'] {
+    touch-action: manipulation;
+  }
+  /* a long press on a button must not select its label */
+  button,
+  a {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /*
+   * Keyboard focus is always visible, and always in the hue of the thing being
+   * focused, falling back to the studio teal.
+   */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--hue);
+    outline-offset: 2px;
+  }
+  /* Inside a clipped panel an outward ring is invisible — turn it inboard. */
+  .zone-core :focus-visible,
+  .panel :focus-visible {
+    outline-offset: -3px;
+  }
+}
+
+@layer components {
+  /*
+   * The zone: one section of the page, in its own hue. The tint is the band,
+   * the white panel inside it carries the content. This replaces the old
+   * dark-frame-on-pale canvas, which made every section look the same.
+   */
+  .zone {
+    @apply relative rounded-[1.4rem] p-2.5;
+    background-color: var(--hue-tint);
+    box-shadow: inset 0 0 0 1px rgba(11, 18, 32, 0.04);
+  }
+  .zone-head {
+    @apply flex items-center justify-between gap-3 px-2 pb-2.5 pt-1;
+  }
+  .zone-swatch {
+    @apply h-2.5 w-2.5 shrink-0 rounded-[0.2rem];
+    background-color: var(--hue);
+  }
+  .zone-title {
+    @apply text-[11px] font-bold uppercase tracking-[0.14em];
+    color: var(--hue);
+  }
+  .zone-index {
+    @apply font-mono text-[11px] font-semibold tabular-nums;
+    color: var(--hue);
+    opacity: 0.7;
+  }
+  .zone-index::before {
+    content: counter(zone, decimal-leading-zero);
+  }
+  .zone-meta {
+    @apply font-mono text-[11px] font-semibold uppercase tracking-[0.08em];
+    color: var(--hue);
+    opacity: 0.85;
+  }
+
+  /* The only content surface in the app. */
+  .panel {
+    @apply overflow-hidden rounded-[1rem] bg-white;
+    box-shadow:
+      0 1px 2px rgba(11, 18, 32, 0.05),
+      0 14px 28px -22px rgba(11, 18, 32, 0.35);
+  }
+  .panel-inset {
+    @apply rounded-[0.85rem];
+    background-color: var(--hue-tint);
+    box-shadow: inset 0 0 0 1px rgba(11, 18, 32, 0.05);
+  }
+
+  /*
+   * Aliases kept for older markup. Nothing here may be dark again: a tray is a
+   * hue-tinted band, a core is a white panel.
+   */
+  .card {
+    @apply overflow-hidden rounded-[1rem] bg-white;
+    box-shadow:
+      0 1px 2px rgba(11, 18, 32, 0.05),
+      0 14px 28px -22px rgba(11, 18, 32, 0.35);
+  }
+  .shell,
+  .shell-dark {
+    @apply relative rounded-[1.4rem] p-2.5;
+    background-color: var(--hue-tint);
+    box-shadow: inset 0 0 0 1px rgba(11, 18, 32, 0.04);
+  }
+  .shell-core,
+  .shell-dark-core {
+    @apply overflow-hidden rounded-[1rem] bg-white;
+    box-shadow:
+      0 1px 2px rgba(11, 18, 32, 0.05),
+      0 14px 28px -22px rgba(11, 18, 32, 0.35);
+  }
+
+  /* Rows inside a panel: one surface, split by hairlines. */
+  .hairline > * + * {
+    border-top: 1px solid var(--hairline);
+  }
+
+  /* The trailing disc on a tappable row: "this one opens", in the zone's hue. */
+  .row-arrow {
+    @apply grid h-8 w-8 shrink-0 place-items-center rounded-full;
+    background-color: var(--hue-tint);
+    color: var(--hue);
+    transition:
+      transform 300ms var(--ease-spring),
+      background-color 200ms var(--ease-out),
+      color 200ms var(--ease-out);
+  }
+  .group:hover .row-arrow {
+    background-color: var(--hue);
+    color: #fff;
+    transform: translateX(2px);
+  }
+
+  /*
+   * Status is never a bare dot: it is a chip in the state's own colour, so the
+   * state is readable across a workshop.
+   */
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em];
+    background-color: var(--hue-tint);
+    color: var(--hue);
+  }
+  .chip-solid {
+    background-color: var(--hue);
+    color: #fff;
+  }
+
+  .eyebrow {
+    /* The overline above a page title: a small hue mark, not a slab of dark. */
+    @apply inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em];
+    color: var(--hue);
+  }
+  .eyebrow::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    border-radius: 0.2rem;
+    background: var(--hue);
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-full font-semibold;
+    transition:
+      transform 260ms var(--ease-spring),
+      background-color 220ms var(--ease-out),
+      color 220ms var(--ease-out),
+      box-shadow 260ms var(--ease-out);
+  }
+  .btn:active:not(:disabled) {
+    transform: scale(0.97);
+    /* The press must be felt on touch-down, not on release. */
+    transition-duration: 90ms;
+  }
+  .btn:disabled {
+    @apply opacity-50;
+    box-shadow: none;
+  }
+  /* The primary action is the strongest contrast on the screen. */
+  .btn-primary {
+    @apply bg-[#0b1220] text-white hover:bg-[#1b2437];
+    box-shadow: 0 10px 22px -14px rgba(11, 18, 32, 0.7);
+  }
+  /* A raised white key — never a naked word that might be a label. */
+  .btn-secondary {
+    @apply bg-white text-[#0b1220] hover:bg-white;
+    box-shadow:
+      0 0 0 1px rgba(11, 18, 32, 0.08),
+      0 8px 18px -14px rgba(11, 18, 32, 0.45);
+  }
+  /* A tinted key in the local hue, for the third action on a surface. */
+  .btn-hue {
+    background-color: var(--hue-tint);
+    color: var(--hue);
+    box-shadow: inset 0 0 0 1px rgba(11, 18, 32, 0.05);
+  }
+  .btn-danger {
+    @apply bg-[#be123c] text-white hover:bg-[#9f0f32];
+  }
+  .btn-ghost {
+    @apply bg-[rgba(11,18,32,0.05)] text-[#4a5468] hover:bg-[rgba(11,18,32,0.09)] hover:text-[#0b1220];
+  }
+  .btn-lg {
+    @apply h-12 px-5 text-base;
+  }
+  .btn-md {
+    @apply h-11 px-4 text-[15px];
+  }
+  .btn-sm {
+    @apply h-9 px-3 text-sm;
+  }
+
+  .input {
+    @apply w-full rounded-[0.85rem] border-0 bg-white px-4 py-3.5 text-[#0b1220] outline-none placeholder:text-[#7c8698];
+    box-shadow:
+      0 0 0 1px rgba(11, 18, 32, 0.1),
+      inset 0 1px 2px rgba(11, 18, 32, 0.04);
+  }
+  .input:focus {
+    box-shadow:
+      0 0 0 2px var(--hue),
+      inset 0 1px 2px rgba(11, 18, 32, 0.04);
+  }
+  .label {
+    @apply mb-1.5 block text-[13px] font-semibold text-[#4a5468];
+  }
+  .section-title {
+    @apply mb-2 mt-6 px-1 text-[11px] font-bold uppercase tracking-[0.16em] text-[#4a5468];
+  }
+
+  /* A visually small control still gets a 44px touch target. */
+  .hit {
+    @apply relative;
+  }
+  .hit::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+
+  /* Button-in-button: the trailing glyph rides in its own circular island. */
+  .cta {
+    @apply relative flex h-[3.5rem] w-full items-center justify-between gap-3 rounded-full pl-5 pr-2 text-[16px] font-semibold;
+    transition:
+      transform 280ms var(--ease-spring),
+      background-color 220ms var(--ease-out),
+      box-shadow 280ms var(--ease-out);
+  }
+  .cta:active:not(:disabled) {
+    transform: scale(0.975);
+    transition-duration: 90ms;
+  }
+  .cta:disabled {
+    @apply opacity-50;
+    box-shadow: none;
+  }
+  .cta-island {
+    @apply grid h-[2.75rem] w-[2.75rem] shrink-0 place-items-center rounded-full;
+    transition:
+      transform 340ms var(--ease-spring),
+      background-color 220ms var(--ease-out);
+  }
+  .cta:hover:not(:disabled) .cta-island {
+    transform: translate(2px, -1px) scale(1.05);
+  }
+
+  /* The floating material: chrome islands, sheets, toasts. Content scrolls under. */
+  .glass {
+    @apply bg-white/80 backdrop-blur-xl backdrop-saturate-150;
+  }
+
+  /* A toast is a panel that floats: the same material, one size up. */
+  .toast-material {
+    @apply !rounded-[1.15rem] !bg-white !text-[#0b1220];
+    border: 1px solid rgba(11, 18, 32, 0.07);
+    box-shadow:
+      0 1px 2px rgba(11, 18, 32, 0.05),
+      0 22px 44px -26px rgba(11, 18, 32, 0.45);
+    font-family: 'Archivo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+  .toast-material [data-title] {
+    font-weight: 700;
+  }
+  .toast-material [data-description] {
+    color: #4a5468;
+  }
+
+  /* The rhythm: every screen stacks its zones at the same interval. */
+  .stack {
+    @apply flex flex-col gap-5;
+    counter-reset: zone;
+  }
+  .zone {
+    counter-increment: zone;
+  }
+
+  /* Skeleton: a placeholder shaped like the row that is coming, so nothing jumps. */
+  .skeleton {
+    @apply relative overflow-hidden rounded-[0.6rem];
+    background-color: rgba(11, 18, 32, 0.07);
+    background-color: color-mix(in srgb, var(--hue) 9%, #ffffff);
+  }
+  .skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background-image: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.9) 50%, transparent 100%);
+    animation: shimmer 1.5s var(--ease-in-out) infinite;
+  }
+
+  /*
+   * The signature move: a job's swatch fills when its update is sent, the way a
+   * car is marked off the board. Waiting is hollow; sent is solid teal.
+   */
+  .swatch {
+    @apply h-3 w-3 shrink-0 rounded-[0.25rem];
+    background-color: transparent;
+    box-shadow: inset 0 0 0 2px rgba(11, 18, 32, 0.18);
+    transition:
+      background-color 420ms var(--ease-out),
+      box-shadow 420ms var(--ease-out);
+  }
+  .swatch[data-state='sent'],
+  .swatch[data-state='delivered'] {
+    background-color: var(--deck-teal);
+    box-shadow: inset 0 0 0 2px var(--deck-teal);
+  }
+  .swatch[data-state='queued'] {
+    background-color: transparent;
+    box-shadow: inset 0 0 0 2px var(--deck-amber);
+  }
+  .swatch[data-state='failed'] {
+    background-color: var(--deck-rose);
+    box-shadow: inset 0 0 0 2px var(--deck-rose);
+  }
+
+  /* The row's own rail: filled once the car is off the board. */
+  .row-rail {
+    @apply absolute inset-y-0 left-0 w-[3px] bg-transparent;
+    transition: background-color 420ms var(--ease-out);
+  }
+  [data-state-row='sent'] .row-rail,
+  [data-state-row='delivered'] .row-rail {
+    background-color: var(--deck-teal);
+  }
+  [data-state-row='failed'] .row-rail {
+    background-color: var(--deck-rose);
+  }
+
+  /* Entry choreography — fade up out of a blur, on transform/opacity only. */
+  .reveal {
+    opacity: 0;
+    transform: translateY(1.75rem);
+    filter: blur(6px);
+    transition:
+      opacity 700ms var(--ease-out),
+      transform 700ms var(--ease-out),
+      filter 700ms var(--ease-out);
+    transition-delay: var(--reveal-delay, 0ms);
+  }
+  .reveal-in {
+    opacity: 1;
+    /* fully none, so no leftover containing block for fixed drawers inside */
+    transform: none;
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    opacity: 1;
+    transform: none;
+    filter: none;
+    transition: none;
+  }
+}
+
+/* Rows arrive in a short cascade the first time a list paints. */
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rows-in > * {
+  animation: row-in 0.4s var(--ease-out) both;
+}
+.rows-in > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+.rows-in > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+.rows-in > *:nth-child(4) {
+  animation-delay: 135ms;
+}
+.rows-in > *:nth-child(5) {
+  animation-delay: 180ms;
+}
+.rows-in > *:nth-child(n + 6) {
+  animation-delay: 225ms;
+}
+
+@keyframes shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Every navigation lands the same way: a short lift into place. */
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-page-in {
+  animation: page-in 0.44s var(--ease-out) both;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+.animate-sheet-in {
+  animation: sheet-in 0.44s var(--ease-spring);
+}
+
+/* Leave by the path you arrived on — the mirrored curve of the way in. */
+@keyframes sheet-out {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(100%);
+  }
+}
+.sheet-panel[data-ending-style] {
+  animation: sheet-out 0.3s var(--ease-in-out) both;
+}
+.sheet-backdrop[data-ending-style] {
+  animation: fade-out 0.22s var(--ease-out) both;
+}
+
+@keyframes fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.animate-fade-in {
+  animation: fade-in 0.24s var(--ease-out);
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+.animate-pop-in {
+  animation: pop-in 0.34s var(--ease-spring);
+}
+
+/* A wrong PIN gets a short, physical "no" — not a colour change alone. */
+@keyframes shake {
+  10%,
+  90% {
+    transform: translateX(-2px);
+  }
+  20%,
+  80% {
+    transform: translateX(4px);
+  }
+  30%,
+  50%,
+  70% {
+    transform: translateX(-6px);
+  }
+  40%,
+  60% {
+    transform: translateX(6px);
+  }
+}
+.animate-shake {
+  animation: shake 0.5s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-sheet-in,
+  .animate-pop-in,
+  .animate-shake {
+    animation: none;
+  }
+  /* A sheet still reads as arriving — as a short cross-fade, not a slide. */
+  .animate-sheet-in {
+    animation: fade-in 0.16s linear both;
+  }
+  .sheet-panel[data-ending-style] {
+    animation: fade-out 0.14s linear both;
+  }
+  .animate-fade-in {
+    animation-duration: 0.01ms;
+  }
+  .animate-page-in {
+    animation: none;
+  }
+  .skeleton::after {
+    animation: none;
+  }
+  .rows-in > * {
+    animation: none;
+  }
+  .btn {
+    transition-duration: 0.01ms;
+  }
+  .reveal {
+    transition-duration: 0.01ms;
+  }
+  .swatch,
+  .row-rail {
+    transition-duration: 0.01ms;
+  }
+}
+
+/* Frostier, solid chrome when transparency is unwelcome. */
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background-color: #ffffff;
+    backdrop-filter: none;
+  }
+  .sheet-backdrop {
+    backdrop-filter: none;
+  }
+}
+
+/* Give every seam a defined edge when contrast is asked for. */
+@media (prefers-contrast: more) {
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline-width: 3px;
+  }
+  .panel {
+    @apply ring-1 ring-[#0b1220]/25;
+  }
+  .input {
+    @apply ring-[#0b1220]/30;
+  }
+  .zone {
+    box-shadow: inset 0 0 0 1px rgba(11, 18, 32, 0.18);
+  }
+}
+
+/* Print, and any last-resort fallback: never let a hue hide content. */
+@media (forced-colors: active) {
+  .zone,
+  .panel,
+  .chip,
+  .swatch {
+    forced-color-adjust: none;
+  }
+}
