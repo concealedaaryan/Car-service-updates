@@ -863,13 +863,108 @@ test('the floor types a plate by hand: temp cars save, owner details stay hidden
   assert.equal(byPlate.status, 200);
   assert.equal(byPlate.data.customers.length, 1);
 
-  // Bay listings for the floor carry plates only — no name, phone or notes.
+  // Bay listings for the floor show the NAME (the shared-flat picker needs
+  // it) — but never a phone number or the private notes.
   const bayCars = await call('GET', '/api/customers?bay=Bay 3', undefined, { token: workerToken });
   assert.equal(bayCars.status, 200);
   assert.ok(bayCars.data.customers.length > 0);
   for (const car of bayCars.data.customers) {
-    assert.ok(!('name' in car), 'name hidden');
+    assert.ok('name' in car, 'name visible for the shared-flat picker');
     assert.ok(!('phone' in car), 'phone hidden');
     assert.ok(!('notes' in car), 'notes hidden');
   }
+});
+
+test('the phone book: flat-only import, no plates, schedule notes, dedupe', async () => {
+  const rows = [
+    { cells: [{ v: 'CLIENT NAME', s: 1 }, { v: 'phone number', s: 1 }, { v: 'FLAT NUMBER', s: 1 }] },
+    { cells: [] },
+    { cells: [{ v: 'Mr Aashish Mehra' }, { v: '+91 98113 05774' }, { v: 'C132' }] },
+    { cells: [{ v: 'Mukul Kumar ( Before 7:30am )' }, { v: '+91 98102 89521' }, { v: 'C121' }] },
+    { cells: [{ v: 'Triputi F242 Mon,Wed,Fri &Sat' }, { v: '+91 98184 00275' }, null] },
+    { cells: [{ v: 'Sanjay Yadav' }, { v: '+91 99101 66641' }, { v: 'A192' }] },
+    { cells: [{ v: 'Sanjay Yadav' }, { v: '+91 99101 66641' }, { v: 'a192' }] },
+    { cells: [{ v: 'Murli Kartikeyan' }, { v: '+91 99109 40500' }, { v: 'A382' }] },
+    { cells: [{ v: 'Mrs Murli Kartikeyan' }, { v: '+91 98186 69925' }, { v: 'A382' }] },
+    { cells: [{ v: 'PAL' }, { v: '+91 84474 06669' }, null] },
+  ];
+  const buf = await buildWorkbook([{ name: 'Sheet1', widths: Array(6).fill(12), rows, merges: [] }]);
+  const file = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${buf.toString('base64')}`;
+
+  const first = await call('POST', '/api/import/customers', { file });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.inserted.cars, 7, 'Aashish, Mukul, Triputi, Sanjay, Murli, Mrs Murli, PAL');
+  assert.equal(first.data.inserted.customers, 7);
+  assert.equal(first.data.skipped.length, 0);
+  assert.equal(first.data.warnings.length, 1, 'only PAL, who has no flat yet, warns');
+
+  const mukul = (await call('GET', '/api/customers?q=Mukul')).data.customers[0];
+  assert.equal(mukul.name, 'Mukul Kumar', 'the timing rule left the name');
+  assert.equal(mukul.carNumber, '', 'plates optional');
+  assert.match(mukul.notes, /Before 7:30am/i);
+
+  const triputi = (await call('GET', '/api/customers?q=Triputi')).data.customers[0];
+  assert.equal(triputi.name, 'Triputi');
+  assert.equal(triputi.bay, 'F242', 'the flat typed inside the name moved to its column');
+  assert.match(triputi.notes, /Mon,Wed,Fri &Sat/i);
+
+  const sanjay = (await call('GET', '/api/customers?q=Sanjay Yadav')).data.customers;
+  assert.equal(sanjay.length, 1, 'the repeated line collapsed into one customer');
+  assert.equal(sanjay[0].phone, '+919910166641');
+
+  const shared = (await call('GET', '/api/customers?bay=A382')).data.customers;
+  assert.equal(shared.length, 2, 'two people, one flat, two phones');
+  assert.deepEqual(
+    shared.map((c) => c.phone).sort(),
+    ['+919818669925', '+919910940500'],
+  );
+
+  const pal = (await call('GET', '/api/customers?q=PAL')).data.customers[0];
+  assert.equal(pal.bay, null);
+
+  const second = await call('POST', '/api/import/customers', { file });
+  assert.equal(second.data.inserted.cars, 0, 're-import tops up, never duplicates');
+  assert.ok(second.data.updated >= 7);
+
+  for (const c of [...sanjay, ...shared, mukul, triputi, pal]) {
+    await call('DELETE', `/api/customers/${c.id}`);
+  }
+});
+
+test('the flat flow: one person goes straight in, two people pick by name, blank plate sends', async () => {
+  const mk = (name, phone, bay) => call('POST', '/api/customers', { name, phone, bay });
+  const solo = await mk('Solo Singh', '+919000000010', 'Z101');
+  const firstShared = await mk('Murli One', '+919000000011', 'Z382');
+  const secondShared = await mk('Murli Two', '+919000000012', 'Z382');
+  assert.equal(solo.status, 201);
+  assert.equal(solo.data.customer.carNumber, '', 'the owner can save a customer with no plate yet');
+  assert.equal(firstShared.status, 201);
+  assert.equal(secondShared.status, 201);
+
+  const workerToken = (
+    await call('POST', '/api/auth/login', { phone: '9876510002', pin: '1111' }, { token: null })
+  ).data.token;
+  const waterless = (await call('GET', '/api/services', undefined, { token: workerToken })).data.services.find(
+    (s) => s.code === 'waterless',
+  );
+
+  // One person on the flat: the worker books the visit straight on that row.
+  const soloJob = await call(
+    'POST',
+    '/api/jobs',
+    { customerId: solo.data.customer.id, serviceId: waterless.id, photo: PIXEL_PNG, bay: 'Z101' },
+    { token: workerToken },
+  );
+  assert.equal(soloJob.status, 201);
+  assert.equal(soloJob.data.message.state, 'sent');
+  assert.match(soloJob.data.message.body, /Your car\s+parked in Z101/, 'the plate slot stays blank');
+  assert.ok(!('phone' in soloJob.data.customer), 'the floor never sees the number');
+
+  // The owner reads back exactly who it went to.
+  const ownerView = await call('GET', `/api/jobs/${soloJob.data.job.id}`);
+  assert.equal(ownerView.data.customer.phone, '+919000000010');
+
+  await call('DELETE', `/api/customers/${solo.data.customer.id}`);
+  await call('DELETE', `/api/customers/${firstShared.data.customer.id}`);
+  await call('DELETE', `/api/customers/${secondShared.data.customer.id}`);
 });

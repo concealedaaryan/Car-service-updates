@@ -31,18 +31,22 @@ function readBody(body: Record<string, unknown>, fallbackDial: string) {
 
 /** GET /api/customers?q=&bay=&all= — search by name, phone, car number or bay. */
 router.get('/', (req, res) => {
-  // The floor works with bays and plates only: the phone number, the owner's
-  // name and the private notes never leave the backend for a worker account.
+  // The floor never receives phone numbers or private notes. For the bay
+  // lookup the NAME stays: when two people share one flat (two phones, two
+  // cars), the worker picks between them by name — the only place a name is
+  // shown on the floor. Search and list views keep it masked.
   const isWorker = req.user?.role === 'worker';
-  const mask = (rows: Record<string, unknown>[]) =>
+  const maskName = (rows: Record<string, unknown>[]) =>
     isWorker ? rows.map(({ phone: _phone, name: _name, notes: _notes, ...rest }) => rest) : rows;
+  const maskForPicker = (rows: Record<string, unknown>[]) =>
+    isWorker ? rows.map(({ phone: _phone, notes: _notes, ...rest }) => rest) : rows;
 
   const bay = String(req.query.bay ?? '').trim();
   if (bay) {
     const rows = db
       .prepare(`SELECT ${CUSTOMER_COLS} FROM customers WHERE bay = ? COLLATE NOCASE ORDER BY car_number LIMIT 200`)
       .all(bay) as Record<string, unknown>[];
-    return res.json({ customers: mask(rows) });
+    return res.json({ customers: maskForPicker(rows) });
   }
 
   const q = String(req.query.q ?? '').trim();
@@ -61,20 +65,21 @@ router.get('/', (req, res) => {
              ORDER BY updated_at DESC LIMIT 20`,
           )
           .all(like, like, like, like);
-    return res.json({ customers: mask(rows as Record<string, unknown>[]) });
+    return res.json({ customers: maskName(rows as Record<string, unknown>[]) });
   }
   const all = req.query.all === '1';
   const rows = db
     .prepare(`SELECT ${CUSTOMER_COLS} FROM customers ORDER BY updated_at DESC LIMIT ?`)
     .all(all ? 500 : 100) as Record<string, unknown>[];
-  res.json({ customers: mask(rows) });
+  res.json({ customers: maskName(rows) });
 });
 
 /** POST /api/customers */
 router.post('/', (req, res) => {
   const dial = process.env.DEFAULT_DIAL_CODE ?? '91';
   const data = readBody(req.body ?? {}, dial);
-  if (!data.carNumber) return res.status(400).json({ error: 'Car number is required' });
+  // A car number can wait: the book often starts as flat + phone, plates get
+  // added later from the customer sheet.
   if (!isValidPhone(data.phone)) {
     return res.status(400).json({ error: 'Enter a valid phone number, e.g. +91 98765 43210' });
   }
@@ -95,7 +100,6 @@ router.put('/:id', (req, res) => {
   if (!existing) return res.status(404).json({ error: 'Customer not found' });
   const dial = process.env.DEFAULT_DIAL_CODE ?? '91';
   const data = readBody(req.body ?? {}, dial);
-  if (!data.carNumber) return res.status(400).json({ error: 'Car number is required' });
   if (!isValidPhone(data.phone)) {
     return res.status(400).json({ error: 'Enter a valid phone number, e.g. +91 98765 43210' });
   }

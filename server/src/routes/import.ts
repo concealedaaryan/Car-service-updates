@@ -186,7 +186,9 @@ interface ColumnMap {
 function findHeader(grid: string[][]): number {
   for (let i = 0; i < Math.min(grid.length, 30); i++) {
     const joined = grid[i].join(' ').toLowerCase();
-    if (/parking|flat|bay/.test(joined) && /car/.test(joined)) return i;
+    // The book always has a flat/parking column; a car or phone column sits
+    // next to it. (The phone-number book has no car column at all yet.)
+    if (/parking|flat|bay/.test(joined) && /car|phone|mobile/.test(joined)) return i;
   }
   return 0;
 }
@@ -266,6 +268,53 @@ function parsePackage(raw: string): number | null {
   return null;
 }
 
+/**
+ * The phone-number book types timing rules inside the name tile —
+ * "Mukul Kumar ( Before 7:30am )", "Sidhant Dua BY 10 A.M. ON CALL",
+ * "Mr Pankaj Mehta Mon Wed Sat". The rule moves to the notes; the name
+ * stays a name.
+ */
+function splitSchedule(raw: string): { name: string; notes: string } {
+  let name = raw.replace(/\s+/g, ' ').trim();
+  const found: string[] = [];
+  name = name.replace(/\(([^)]*)\)/g, (_m: string, inner: string) => {
+    const t = inner.trim();
+    if (t) found.push(t);
+    return ' ';
+  });
+  const tails = [
+    /\b(?:BEFORE|BY)\s+[\d.:\s]*\d[\d:.]*\s*(?:A\.?M\.?|P\.?M\.?)?[\s,A-Z.]*$/i,
+    /\b(?:MON|TUE|WED|THU|FRI|SAT|SUN)[A-Z]*\b[\s\S]*$/i,
+  ];
+  for (const re of tails) {
+    const m = re.exec(name);
+    if (m) {
+      const t = m[0].trim();
+      if (t) found.push(t);
+      name = name.slice(0, m.index);
+    }
+  }
+  return { name: name.replace(/\s+/g, ' ').trim(), notes: found.join(' · ') };
+}
+
+/**
+ * A flat typed inside the name when the flat cell is empty — "Triputi F242",
+ * "Pradyot Ghate 1524A". Tower bays here are a letter and three digits
+ * ("F242", "A103") or digits and a letter ("1524A", "618A").
+ */
+function bayFromName(name: string): { name: string; bay: string } | null {
+  for (const re of [/\b([A-Z]\s?\d{3}\s?[A-Z]?)\b/, /\b(\d{1,4}\s?[A-Z])\b/]) {
+    const m = re.exec(name);
+    if (m) {
+      const bay = m[1].replace(/\s+/g, '').toUpperCase().replace(/\.0$/, '');
+      return { name: name.replace(m[1], ' ').replace(/\s+/g, ' ').trim(), bay };
+    }
+  }
+  return null;
+}
+
+const normBay = (bay: string): string => bay.toUpperCase().replace(/\s+/g, '').replace(/\.0$/, '');
+
 /* ----------------------- the import itself ----------------------- */
 
 interface ImportSkip {
@@ -331,10 +380,141 @@ router.post('/customers', async (req, res, next) => {
 
     const headerRow = findHeader(grid);
     const cols = mapColumns(grid[headerRow] ?? []);
-    if (cols.car < 0) {
+    // A book can start as flat + phone only — plates get typed later. When
+    // there is no car column but names, phones and flats exist, the rows file
+    // as plate-less customers instead of erroring.
+    const flatOnly = cols.car < 0 && cols.name >= 0 && cols.phone >= 0;
+    if (cols.car < 0 && !flatOnly) {
       return res.status(400).json({ error: 'Could not find a "Car Number" column in the sheet.' });
     }
-    applyMerges(grid, sheet.merges, cols.car);
+    applyMerges(grid, sheet.merges, flatOnly ? -1 : cols.car);
+
+    if (flatOnly) {
+      const dial = process.env.DEFAULT_DIAL_CODE ?? '91';
+      const skipped: ImportSkip[] = [];
+      const warnings: ImportWarning[] = [];
+      let carsCreated = 0;
+      let rowsUpdated = 0;
+      let customersCreated = 0;
+      const ownerSeen = new Set<string>();
+
+      // One person = one name tile. The tile's first row with a phone is the
+      // record; the rows below it are the tile's padding. A flat cell can
+      // carry several bays ("B224 , B2104") — one row each.
+      interface FlatRecord {
+        row: number;
+        name: string;
+        notes: string;
+        phone: string;
+        bay: string;
+      }
+      const records: FlatRecord[] = [];
+      let carriedName = '';
+      let carriedNotes = '';
+      let curPhone = '';
+      let curBays = '';
+
+      for (let i = headerRow + 1; i < grid.length; i++) {
+        const cells = grid[i];
+        const val = (idx: number) => (idx >= 0 ? String(cells[idx] ?? '').trim() : '');
+
+        const rawName = val(cols.name);
+        if (rawName) {
+          const parsed = splitSchedule(rawName);
+          if (parsed.name) carriedName = parsed.name;
+          carriedNotes = parsed.notes;
+        }
+        const phoneRaw = val(cols.phone);
+        const phone = phoneRaw ? normalizePhone(phoneRaw, dial) : '';
+        const bayRaw = val(cols.bay);
+        if (!phone && !bayRaw && !rawName) continue;
+
+        const bays = bayRaw
+          ? bayRaw
+              .split(/[;,/]+/)
+              .map((b) => b.replace(/\s+/g, ' ').trim())
+              .filter((b) => b && !/^flat\b/i.test(b))
+          : [];
+        const baysKey = bays.join('|');
+        // Padding row of the same tile: same person, same flat, no new phone.
+        if (phone && phone === curPhone && (baysKey === curBays || bays.length === 0)) continue;
+
+        if (bays.length === 0) {
+          const fromName = carriedName ? bayFromName(carriedName) : null;
+          if (fromName) carriedName = fromName.name;
+          records.push({
+            row: i,
+            name: fromName ? fromName.name : carriedName,
+            notes: carriedNotes,
+            phone,
+            bay: fromName ? fromName.bay : '',
+          });
+        } else {
+          for (const bay of bays) {
+            records.push({ row: i, name: carriedName, notes: carriedNotes, phone, bay });
+          }
+        }
+        curPhone = phone;
+        curBays = baysKey;
+      }
+
+      for (const rec of records) {
+        const rowNo = rec.row + 1;
+        if (rec.phone && !isValidPhone(rec.phone)) {
+          skipped.push({ row: rowNo, reason: `Phone "${rec.phone}" does not look right.` });
+          continue;
+        }
+        const notes = rec.notes || null;
+        const existing = rec.phone
+          ? (db
+              .prepare(
+                `SELECT id FROM customers WHERE phone = ? AND UPPER(REPLACE(IFNULL(bay,''),' ','')) = ?`,
+              )
+              .get(rec.phone, normBay(rec.bay)) as { id: number } | undefined)
+          : undefined;
+        if (existing) {
+          // Same person, same flat, seen again — top up the name and notes.
+          db.prepare(
+            `UPDATE customers SET
+               name = COALESCE(?, name),
+               notes = CASE WHEN ? IS NULL OR ? = '' THEN notes ELSE CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || ' | ' || ? END END,
+               updated_at = datetime('now')
+             WHERE id = ?`,
+          ).run(rec.name || null, notes, notes, notes, notes, existing.id);
+          rowsUpdated++;
+          continue;
+        }
+        if (!rec.name) {
+          skipped.push({ row: rowNo, reason: 'No owner name on this row — type it in the name tile.' });
+          continue;
+        }
+        db.prepare(
+          `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes, package_name, package_cleans, package_id)
+           VALUES (?, ?, '', ?, 1, ?, NULL, NULL, NULL)`,
+        ).run(rec.name, rec.phone, rec.bay || null, notes);
+        carsCreated++;
+        if (!rec.phone) {
+          warnings.push({ row: rowNo, text: 'No phone number yet — add it so this customer can receive updates.' });
+        }
+        if (!rec.bay) {
+          warnings.push({ row: rowNo, text: 'No flat number yet — add it so the floor can find this customer.' });
+        }
+        const key = `${rec.phone.replace(/\D/g, '').slice(-10)}|${rec.name.toLowerCase()}`;
+        if (!ownerSeen.has(key)) {
+          ownerSeen.add(key);
+          customersCreated++;
+        }
+      }
+
+      return res.json({
+        inserted: { customers: customersCreated, cars: carsCreated },
+        updated: rowsUpdated,
+        skipped,
+        warnings,
+        count: (db.prepare(`SELECT COUNT(*) AS n FROM customers`).get() as { n: number }).n,
+      });
+    }
+
     const carHeaderText = String(grid[headerRow][cols.car] ?? '').trim();
     const partner = platePartner(grid[headerRow] ?? [], cols, carHeaderText);
 

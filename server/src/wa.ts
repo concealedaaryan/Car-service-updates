@@ -29,9 +29,19 @@ export interface SendParams {
 export const MESSAGE_TEMPLATE_TEXT =
   'Dear customer,\n\nYour car {{CAR_NUMBER}} parked in {{BAY}} - service {{SERVICE}} has been completed.';
 
+/**
+ * The plate the customer sees in the message. Cars can sit on file before the
+ * owner has typed their plates (the book starts with flats and phones); the
+ * approved template always carries the three slots, so a missing plate sends
+ * a single space — the slot renders blank, never an API error.
+ */
+export function messageCarNumber(carNumber: string | null | undefined): string {
+  return carNumber && carNumber.trim() ? carNumber.trim() : ' ';
+}
+
 export function fillTemplate(text: string, p: SendParams): string {
   return text
-    .replaceAll('{{CAR_NUMBER}}', p.carNumber)
+    .replaceAll('{{CAR_NUMBER}}', messageCarNumber(p.carNumber))
     .replaceAll('{{BAY}}', p.bay && p.bay.trim() ? p.bay.trim() : 'your bay')
     .replaceAll('{{SERVICE}}', p.serviceName)
     .replaceAll('{{CUSTOMER_NAME}}', p.name?.trim() || 'Customer');
@@ -39,7 +49,7 @@ export function fillTemplate(text: string, p: SendParams): string {
 
 /** The ordered template parameters sent to the Cloud API. */
 export function templateParams(p: SendParams): string[] {
-  return [p.carNumber, p.bay && p.bay.trim() ? p.bay.trim() : 'your bay', p.serviceName];
+  return [messageCarNumber(p.carNumber), p.bay && p.bay.trim() ? p.bay.trim() : 'your bay', p.serviceName];
 }
 
 /**

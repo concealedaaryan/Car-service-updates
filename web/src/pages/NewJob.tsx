@@ -41,7 +41,7 @@ import { compressImage, dataUrlBytes, formatBytes } from '../lib/photo';
 import { queueJob } from '../lib/queue';
 import type { Bay, CreateJobResult, Customer, SheetRow } from '../lib/types';
 
-const STEPS = ['Flat & car', 'Service', 'Photo'];
+const STEPS = ['Flat', 'Service', 'Photo'];
 
 /** A picked service: the tile id, and (for Custom) what it was typed as. */
 interface ServicePick {
@@ -56,11 +56,20 @@ const SHEET_TITLES: Record<string, string> = {
   foam: 'Foam list',
 };
 
+/** What the floor reads for a car: its plate once the owner adds one, the flat until then. */
+const plateOrFlat = (c: Customer | null, bay: string | null): string => {
+  if (c?.carNumber?.trim()) return carPlate(c.carNumber);
+  const flat = bay ?? c?.bay ?? '';
+  return flat ? `Flat ${flat}` : 'Update saved';
+};
+
 /**
- * The worker flow: type the flat/bay → pick the car from its plates → tick
- * every service done (several at once is normal) → take the photo → send.
- * One step expands at a time; finished steps fold to a summary line. The bay
- * pick keeps the customer book current, and phone numbers never reach the floor.
+ * The worker flow: type the flat → the phone saved with that flat is picked
+ * automatically → tick every service done (several at once is normal) → take
+ * the photo → send. One step expands at a time; finished steps fold to a
+ * summary line. Only when TWO people share one flat (two phones, different
+ * cars) does a popup ask WHO — by name, and nowhere else. The bay pick keeps
+ * the customer book current, and phone numbers never reach the floor.
  */
 export default function NewJob() {
   const { activeServices, setServices, whatsapp } = useApp();
@@ -78,6 +87,7 @@ export default function NewJob() {
   const [bayQuery, setBayQuery] = useState('');
   const [selectedBay, setSelectedBay] = useState<string | null>(null);
   const [bayCars, setBayCars] = useState<Customer[]>([]);
+  const [bayPeople, setBayPeople] = useState<Customer[]>([]);
   const [bayCarsLoading, setBayCarsLoading] = useState(false);
   const [carPickOpen, setCarPickOpen] = useState(false);
   const [carPickError, setCarPickError] = useState<string | null>(null);
@@ -179,7 +189,26 @@ export default function NewJob() {
     }
   };
 
-  /** Load the flat's plates and show them in the popup — always, even for one car. */
+  /** Group the flat's rows by person — the same owner name is the same person. */
+  const peopleOf = (rows: Customer[]): Customer[] => {
+    const groups = new Map<string, Customer[]>();
+    for (const row of rows) {
+      const key = row.name?.trim().toLowerCase() || `row-${row.id}`;
+      const list = groups.get(key) ?? [];
+      list.push(row);
+      groups.set(key, list);
+    }
+    // One row per person: prefer the one carrying a plate once the owner
+    // starts filling plates in — the message then shows it.
+    return [...groups.values()].map((group) => group.find((c) => c.carNumber.trim()) ?? group[0]);
+  };
+
+  /**
+   * Flat first, phone picked for you. One person on the flat — no popup at
+   * all, the flow moves straight to the service. Two people sharing a flat —
+   * the popup asks WHO, by name, and only then. Nobody on file — the popup
+   * offers the hand-typed plate.
+   */
   const pickBay = async (bay: string) => {
     setSelectedBay(bay);
     setBayCarsLoading(true);
@@ -188,13 +217,32 @@ export default function NewJob() {
     try {
       const found = await api.customersByBay(bay);
       setBayCars(found.customers);
+      const people = peopleOf(found.customers);
+      setBayPeople(people);
+      if (people.length === 1) {
+        setCustomer(people[0]);
+        pressFeedback();
+        setCarPickOpen(false);
+        return;
+      }
+      setCarPickOpen(true);
     } catch {
       setBayCars([]);
-      setCarPickError('Could not load the plates — check the connection and try again.');
+      setBayPeople([]);
+      setCarPickError('Could not load this flat — check the connection and try again.');
+      setCarPickOpen(true);
     } finally {
       setBayCarsLoading(false);
-      setCarPickOpen(true);
     }
+  };
+
+  /** Back to the flat list — how a wrong flat gets undone. */
+  const deselectFlat = () => {
+    setCustomer(null);
+    setSelectedBay(null);
+    setBayCars([]);
+    setBayPeople([]);
+    setBayQuery('');
   };
 
   /** Change / no-pick: the popup reopens for the same flat. */
@@ -294,7 +342,7 @@ export default function NewJob() {
     } catch (err) {
       if (err instanceof ApiError && err.isOffline) {
         queueJob({
-          customerLabel: customer.name ?? carPlate(customer.carNumber),
+          customerLabel: customer.name?.trim() || plateOrFlat(customer, selectedBay),
           serviceName,
           payload,
         });
@@ -318,6 +366,7 @@ export default function NewJob() {
     setBayQuery('');
     setSelectedBay(null);
     setBayCars([]);
+    setBayPeople([]);
     setCarPickOpen(false);
     setCarPickError(null);
     setManualPlate('');
@@ -369,7 +418,7 @@ export default function NewJob() {
                   {trouble ? 'Job saved' : 'Update sent'}
                 </h1>
                 <p className="font-mono text-[14px] font-semibold text-[#4a5468]">
-                  {carPlate(result.customer.carNumber)} · {doneNames}
+                  {plateOrFlat(result.customer, selectedBay)} · {doneNames}
                 </p>
                 {result.job.worker ? (
                   <p className="text-[12px] text-[#4a5468]">Completed by {result.job.worker}</p>
@@ -451,7 +500,7 @@ export default function NewJob() {
               <StatusChip state="queued" />
               <p className="max-w-xs text-[14px] text-[#4a5468]">
                 There was no connection, so the update for{' '}
-                <span className="font-mono font-semibold">{carPlate(customer.carNumber)}</span> is waiting on this
+                <span className="font-mono font-semibold">{plateOrFlat(customer, selectedBay)}</span> is waiting on this
                 phone. It will send by itself when the network is back.
               </p>
             </div>
@@ -561,9 +610,9 @@ export default function NewJob() {
         </section>
       ) : null}
 
-      {/* 1 — bay + car, always first now */}
+      {/* 1 — the flat first; the phone on file is picked with it */}
       <section className="zone" data-hue="blue">
-        <ZoneHead title="Which car?" />
+        <ZoneHead title="Which flat?" meta="the phone on file gets the update" />
 
         {customer ? (
           <div className="panel" data-testid="selected-customer">
@@ -573,14 +622,14 @@ export default function NewJob() {
               </span>
                 <div className="min-w-0 flex-1">
                   <p className="font-mono text-[16px] font-extrabold tracking-[0.02em] text-[#0b1220]">
-                    {carPlate(customer.carNumber)}
+                    {plateOrFlat(customer, selectedBay)}
                   </p>
                   <p className="truncate text-[12px] text-[#4a5468]">
-                    {selectedBay ?? customer.bay ?? 'Bay not set'}
+                    {customer.carNumber.trim() ? (selectedBay ?? customer.bay ?? 'Bay not set') : 'plate not added yet'}
                     {!isWorker && customer.name ? ` · ${customer.name}` : ''}
                   </p>
                 </div>
-                <button type="button" onClick={reopenCarPick} className="btn btn-hue btn-sm shrink-0">
+                <button type="button" onClick={deselectFlat} className="btn btn-hue btn-sm shrink-0">
                   Change
                 </button>
             </div>
@@ -687,9 +736,9 @@ export default function NewJob() {
                 <Car size={17} strokeWidth={1.8} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[14px] font-extrabold text-[#0b1220]">Pick the car in {selectedBay}</span>
+                <span className="block text-[14px] font-extrabold text-[#0b1220]">Reopen flat {selectedBay}</span>
                 <span className="block text-[12px] text-[#4a5468]">
-                  {bayCarsLoading ? 'Loading…' : `${bayCars.length} ${bayCars.length === 1 ? 'plate' : 'plates'} on file — tap to choose`}
+                  {bayCarsLoading ? 'Loading…' : `${bayPeople.length} ${bayPeople.length === 1 ? 'person' : 'people'} on file — tap to choose`}
                 </span>
               </span>
               <RowArrow />
@@ -945,7 +994,7 @@ export default function NewJob() {
       {/* 3 — the photo comes last, before send */}
       {customer && picks.length > 0 ? (
         <section className="zone" data-hue="amber">
-          <ZoneHead title="Number-plate photo" meta="after service, focuses on the plate" />
+          <ZoneHead title="After-service photo" meta="this photo goes to the customer" />
 
           <input
             ref={fileRef}
@@ -1024,7 +1073,7 @@ export default function NewJob() {
         <div className="relative">{submitBlock}</div>
       </div>
 
-      {/* the flat's plates, in a popup — tap one, or type a plate by hand */}
+      {/* two people share this flat (or nobody is on file): pick WHO, by name */}
       <Sheet
         open={carPickOpen && selectedBay !== null}
         onClose={() => setCarPickOpen(false)}
@@ -1032,45 +1081,54 @@ export default function NewJob() {
       >
         <div className="space-y-2.5" data-testid="car-pick-sheet">
           <p className="px-1 text-[12px] font-semibold text-[#4a5468]">
-            {bayCarsLoading ? 'Loading the plates…' : `${bayCars.length} ${bayCars.length === 1 ? 'plate' : 'plates'} parked in this flat`}
+            {bayCarsLoading
+              ? 'Loading…'
+              : carPickError
+                ? carPickError
+                : bayPeople.length > 1
+                  ? `Two or more people use flat ${selectedBay} — pick who the update is for.`
+                  : 'No one is on file in this flat yet.'}
           </p>
 
           {bayCarsLoading ? (
             <div className="panel p-6 text-center">
               <Spinner className="text-[#4a5468]" />
             </div>
-          ) : bayCars.length > 0 ? (
+          ) : bayPeople.length > 0 ? (
             <div className="panel hairline rows-in">
-              {bayCars.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid="customer-option"
-                  onClick={() => {
-                    setCustomer(item);
-                    pressFeedback();
-                    setCarPickOpen(false);
-                  }}
-                  className="group flex w-full items-center gap-3 px-4 py-3.5 text-left transition duration-200 [transition-timing-function:var(--ease-out)] hover:bg-[rgba(11,18,32,0.02)] active:bg-[rgba(11,18,32,0.05)]"
-                >
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[0.95rem] bg-[var(--hue-tint)] text-[var(--hue)]">
-                    <Car size={18} strokeWidth={1.8} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-[16px] font-extrabold tracking-wide text-[#0b1220]">
-                      {carPlate(item.carNumber)}
+              {bayPeople.map((item) => {
+                const hasPlate = Boolean(item.carNumber.trim());
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid="customer-option"
+                    onClick={() => {
+                      setCustomer(item);
+                      pressFeedback();
+                      setCarPickOpen(false);
+                    }}
+                    className="group flex w-full items-center gap-3 px-4 py-3.5 text-left transition duration-200 [transition-timing-function:var(--ease-out)] hover:bg-[rgba(11,18,32,0.02)] active:bg-[rgba(11,18,32,0.05)]"
+                  >
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[0.95rem] bg-[var(--hue-tint)] text-[var(--hue)]">
+                      <Car size={18} strokeWidth={1.8} />
                     </span>
-                    {!isWorker && item.name ? (
-                      <span className="block truncate text-[12px] text-[#4a5468]">{item.name}</span>
-                    ) : null}
-                  </span>
-                  <RowArrow />
-                </button>
-              ))}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-extrabold text-[#0b1220]">
+                        {item.name?.trim() || 'Car on file'}
+                      </span>
+                      <span className="block truncate text-[12px] text-[#4a5468]">
+                        {hasPlate ? carPlate(item.carNumber) : 'Plate not added yet'}
+                      </span>
+                    </span>
+                    <RowArrow />
+                  </button>
+                );
+              })}
             </div>
           ) : (
             <p className="px-1 text-[13px] text-[#4a5468]">
-              No plates on file in this flat yet{carPickError ? ' — ' + carPickError : '. Type the plate below to continue.'}
+              The owner adds flats and phones in Customers. Type the plate below to record this visit anyway.
             </p>
           )}
 

@@ -14,9 +14,10 @@ interface Props {
 }
 
 /**
- * Add or edit a customer. Car number, phone and parking bay are the three
- * fields the WhatsApp message needs, so they sit at the top. The package is
- * picked by number — 1 to 4, the studio's four packages.
+ * Add or edit a customer. The phone and the parking bay are what the flat
+ * flow needs — a car number can wait until the owner has it (the message
+ * then shows the plate instead of a blank). The package is picked by
+ * number — 1 to 4, the studio's four packages.
  */
 export default function CustomerSheet({ open, onClose, customer, defaultDialCode = '91', onSaved }: Props) {
   const { toast } = useToast();
@@ -50,7 +51,9 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
       .catch(() => undefined);
   }, [open]);
 
-  const canSave = carNumber.trim().length > 0 && phone.replace(/\D/g, '').length >= 8;
+  // A phone is the one must-have; the plate can be added whenever the owner
+  // gets it — the message leaves its slot blank until then.
+  const canSave = phone.replace(/\D/g, '').length >= 8;
 
   const save = async () => {
     setSaving(true);
@@ -97,7 +100,7 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
     >
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Car number">
+          <Field label="Car number" hint="Optional — add it whenever you have it">
             <input
               className="input uppercase"
               data-testid="customer-car-number"
@@ -107,11 +110,11 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
               autoCapitalize="characters"
             />
           </Field>
-          <Field label="Parking bay">
+          <Field label="Parking flat" hint="What the worker types on the floor">
             <input
               className="input"
               data-testid="customer-bay"
-              placeholder="B1-C204 · Bay 4"
+              placeholder="C132"
               value={bay}
               onChange={(event) => setBay(event.target.value)}
             />

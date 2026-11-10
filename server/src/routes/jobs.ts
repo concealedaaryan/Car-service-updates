@@ -322,8 +322,9 @@ router.post('/', async (req, res) => {
   // No message when the customer opted out — or when there is no number to
   // send to at all (a hand-typed plate waiting for the owner to add one).
   if (!customer.whatsappOptIn || !String(customer.phone ?? '').replace(/\D/g, '')) {
+    const who = customer.carNumber?.trim() ? customer.carNumber : `Flat ${customer.bay ?? 'unknown'}`;
     const warning = customer.whatsappOptIn
-      ? `${customer.carNumber} has no phone number saved yet, so no WhatsApp was sent. The owner will add it in Customers — this update and its photo are saved.`
+      ? `${who} has no phone number saved yet, so no WhatsApp was sent. The owner will add it in Customers — this update and its photo are saved.`
       : `${customer.name ?? 'This customer'} is marked as "no WhatsApp messages", so no message was sent. The photo was still saved.`;
     return res.status(201).json({
       jobs: jobIds.map((id) => db.prepare(`${LIST_SELECT} WHERE j.id = ?`).get(id)),
