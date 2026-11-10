@@ -1,0 +1,196 @@
+import type {
+  BootstrapData,
+  CreateJobResult,
+  Customer,
+  Job,
+  Message,
+  Service,
+  SessionUser,
+  Stats,
+  StudioUser,
+  WhatsappPublic,
+} from './types';
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+    this.name = 'ApiError';
+  }
+
+  /** true when the request never reached the server (offline, Wi-Fi dropped). */
+  get isOffline(): boolean {
+    return this.status === 0;
+  }
+}
+
+const TOKEN_KEY = 'dsu.token';
+
+/**
+ * Where the API lives. Empty means "the same origin as this page" — how the app
+ * runs when the server serves the built web app itself. Set VITE_API_BASE when
+ * the web app is hosted apart from the API (web on Vercel, API on its own
+ * host), e.g. VITE_API_BASE=https://api.studio.example.com
+ */
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? 'https://car-service-updates-production.up.railway.app').replace(/\/+$/, '');
+
+/** An absolute URL for a file the API serves — the job photos live under /uploads. */
+export function mediaUrl(path: string | null | undefined): string {
+  if (!path) return '';
+  if (/^https?:/i.test(path)) return path;
+  return `${API_BASE}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string | null): void {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+/** Fired when the server says the session is over, so the app can show the lock screen. */
+const SIGNED_OUT_EVENT = 'dsu:signed-out';
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = { ...(options.headers as Record<string, string> | undefined) };
+  if (options.body !== undefined && !headers['Content-Type']) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  } catch {
+    throw new ApiError(0, "Can't reach the studio server. Check the Wi-Fi and try again.");
+  }
+
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    // An expired or revoked session sends everyone back to the lock screen.
+    if (res.status === 401 && !path.startsWith('/api/auth/login')) {
+      setToken(null);
+      window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    }
+    throw new ApiError(res.status, typeof data.error === 'string' ? data.error : `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export interface CreateJobPayload {
+  customerId: number;
+  serviceId: number;
+  worker?: string;
+  photo?: string | null;
+}
+
+/** The API accepts booleans or 0/1 for the flag fields. */
+export interface CustomerInput {
+  name?: string | null;
+  phone?: string;
+  carNumber?: string;
+  bay?: string | null;
+  whatsappOptIn?: number | boolean;
+  notes?: string | null;
+}
+
+export interface ServiceInput {
+  name?: string;
+  description?: string | null;
+  active?: number | boolean;
+}
+
+export const api = {
+  auth: {
+    /** The number and PIN are the whole sign-in — the server decides the role. */
+    login: (phone: string, pin: string) =>
+      request<{ token: string; user: SessionUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ phone, pin }),
+      }),
+    me: () => request<{ user: SessionUser }>('/api/auth/me'),
+    logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  },
+
+  users: {
+    list: () => request<{ users: StudioUser[] }>('/api/users'),
+    create: (body: { name: string; role: SessionUser['role']; phone: string; pin: string }) =>
+      request<{ user: StudioUser }>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
+    update: (
+      id: number,
+      body: { name?: string; role?: SessionUser['role']; phone?: string; pin?: string; active?: boolean },
+    ) => request<{ user: StudioUser }>(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  },
+
+  bootstrap: () => request<BootstrapData>('/api/bootstrap'),
+  stats: () => request<{ stats: Stats; recentJobs: Job[] }>('/api/jobs/stats'),
+
+  // services
+  services: (all = false) => request<{ services: Service[] }>(`/api/services${all ? '?all=1' : ''}`),
+  createService: (body: ServiceInput) =>
+    request<{ service: Service }>('/api/services', { method: 'POST', body: JSON.stringify(body) }),
+  updateService: (id: number, body: ServiceInput) =>
+    request<{ service: Service }>(`/api/services/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteService: (id: number) => request<{ ok: boolean }>(`/api/services/${id}`, { method: 'DELETE' }),
+
+  // customers
+  customers: (q?: string) =>
+    request<{ customers: Customer[] }>(`/api/customers${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  createCustomer: (body: CustomerInput) =>
+    request<{ customer: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify(body) }),
+  updateCustomer: (id: number, body: CustomerInput) =>
+    request<{ customer: Customer }>(`/api/customers/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteCustomer: (id: number) => request<{ ok: boolean }>(`/api/customers/${id}`, { method: 'DELETE' }),
+
+  // jobs
+  jobs: (params: { q?: string; date?: 'today'; unsent?: boolean; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    if (params.date) search.set('date', params.date);
+    if (params.unsent) search.set('unsent', '1');
+    if (params.limit) search.set('limit', String(params.limit));
+    const qs = search.toString();
+    return request<{ jobs: Job[] }>(`/api/jobs${qs ? `?${qs}` : ''}`);
+  },
+  job: (id: number) =>
+    request<{ job: Job; customer: Customer; service: Service; messages: Message[] }>(`/api/jobs/${id}`),
+  createJob: (payload: CreateJobPayload) =>
+    request<CreateJobResult>('/api/jobs', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteJob: (id: number) => request<{ ok: boolean }>(`/api/jobs/${id}`, { method: 'DELETE' }),
+
+  // messages
+  messages: (params: { direction?: 'out' | 'in'; state?: string; q?: string; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    search.set('direction', params.direction ?? 'out');
+    if (params.state) search.set('state', params.state);
+    if (params.q) search.set('q', params.q);
+    if (params.limit) search.set('limit', String(params.limit));
+    return request<{ messages: Message[] }>(`/api/messages?${search.toString()}`);
+  },
+  retryMessage: (id: number) =>
+    request<{ ok: boolean; error: string | null; message: Message }>(`/api/messages/${id}/retry`, { method: 'POST' }),
+  simulateInbound: (customerId: number, text: string) =>
+    request<{ message: Message }>('/api/messages/simulate-inbound', {
+      method: 'POST',
+      body: JSON.stringify({ customerId, text }),
+    }),
+
+  // whatsapp settings
+  whatsappSettings: () =>
+    request<{ whatsapp: WhatsappPublic; webhookUrl: string }>('/api/settings/whatsapp'),
+  updateWhatsappSettings: (patch: Record<string, string>) =>
+    request<{ whatsapp: WhatsappPublic; webhookUrl: string }>('/api/settings/whatsapp', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  testWhatsapp: (phone: string) =>
+    request<{ ok: boolean; error: string | null; mode: string; messageId: number; note?: string }>(
+      '/api/settings/whatsapp/test',
+      { method: 'POST', body: JSON.stringify({ phone }) },
+    ),
+};

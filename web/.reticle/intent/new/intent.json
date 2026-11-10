@@ -1,0 +1,31 @@
+{
+  "intents": {
+    "inline:the-home-screen-s-new-service-update-tile-opens-ff95ec71": {
+      "binding": {
+        "kind": "route",
+        "pathname": "/new"
+      },
+      "declaredAt": 1792308393465,
+      "id": "inline:the-home-screen-s-new-service-update-tile-opens-ff95ec71",
+      "provenBy": {
+        "at": 1792308395987,
+        "grade": "presence",
+        "runId": "drive-sfcaebc46-7c5e-456d-b302-be9424ebd14f",
+        "verdictId": "reticle_act_and_wait:1792308395987"
+      },
+      "state": "proved",
+      "statement": "the Home screen's New service update tile opens the worker's three-step job form at /new",
+      "status": "proved",
+      "subject": "new",
+      "surface": {
+        "files": [
+          "src/pages/Home.tsx"
+        ],
+        "route": "/new"
+      },
+      "updatedAt": 1792308396043
+    }
+  },
+  "subject": "new",
+  "version": 1
+}
