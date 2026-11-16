@@ -121,6 +121,17 @@ export default function Layout() {
                     <ChartBar size={13} />
                     Counts
                   </NavLink>
+                  <NavLink
+                    to="/messages"
+                    className={({ isActive }) =>
+                      `chip${isActive ? ' bg-[var(--hue-tint)] text-[var(--hue)] font-bold' : ''}`
+                    }
+                    data-hue="blue"
+                    data-testid="worker-messages-link"
+                  >
+                    <MessageCircle size={13} />
+                    Messages
+                  </NavLink>
                 </>
               ) : null}
               <button

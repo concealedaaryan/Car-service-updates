@@ -22,12 +22,13 @@ export interface SendParams {
 }
 
 /**
- * Message body — must match the Meta-approved template exactly.
- * The three {{...}} placeholders map 1:1 to the WhatsApp template variables,
- * in this order:  {{1}} car number, {{2}} bay, {{3}} service.
+ * Message body — the Meta-approved template (English), word for word. Every
+ * customer receives this exact text; the only slot is {{SERVICE}}, filled
+ * with the service(s) done on this visit.
  */
-export const MESSAGE_TEMPLATE_TEXT =
-  'Dear customer,\n\nYour car {{CAR_NUMBER}} parked in {{BAY}} - service {{SERVICE}} has been completed.';
+export const MESSAGE_TEMPLATE_TEXT = `Good Morning,
+{{SERVICE}} is complete for your car and it is ready for you.
+Wishing you a safe drive and a great day ahead.`;
 
 export function fillTemplate(text: string, p: SendParams): string {
   return text
@@ -37,9 +38,9 @@ export function fillTemplate(text: string, p: SendParams): string {
     .replaceAll('{{CUSTOMER_NAME}}', p.name?.trim() || 'Customer');
 }
 
-/** The ordered template parameters sent to the Cloud API. */
+/** One body parameter — the service string (one service or several joined with " & "). */
 export function templateParams(p: SendParams): string[] {
-  return [p.carNumber, p.bay && p.bay.trim() ? p.bay.trim() : 'your bay', p.serviceName];
+  return [p.serviceName];
 }
 
 /**
@@ -78,12 +79,14 @@ export async function sendTheMessage(p: SendParams): Promise<SendResult> {
   }
 
   const url = `https://graph.facebook.com/${cfg.graphVersion}/${cfg.phoneNumberId}/messages`;
+  // The body carries one parameter — the service string — and the image header
+  // carries the after-service photo. Meta rejects the send when the parameter
+  // count does not match the approved template, so exactly one body parameter
+  // goes out every time.
   const components: Record<string, unknown>[] = [
     { type: 'body', parameters: params.map((text) => ({ type: 'text', text })) },
   ];
-  // The approved template carries an image header — its photo must be sent
-  // every time, otherwise Meta answers "header: Format mismatch".
-  if (p.photoUrl) components.unshift({ type: 'header', parameters: [{ type: 'image', image: { link: p.photoUrl } }] });
+  if (p.photoUrl) components.push({ type: 'header', parameters: [{ type: 'image', image: { link: p.photoUrl } }] });
   const payload = {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',

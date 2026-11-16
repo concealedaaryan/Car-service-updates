@@ -334,7 +334,7 @@ export default function NewJob() {
       photo,
       bay: selectedBay ?? customer.bay,
     };
-    const serviceName = pickNames.join(' + ');
+    const serviceName = pickNames.join(' & ');
 
     try {
       const response = await api.createJob(payload);

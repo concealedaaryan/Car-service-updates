@@ -17,7 +17,7 @@ This app is instrumented by **Reticle**, an in-app verification layer exposed as
 6. **On a failure, read `expected` / `observed` / the nearest candidates before retrying.** Never weaken a check to make it green.
 7. **Open `screenshot.path` only when the look matters;** `reticle_observe { since }` has the rest.
 8. **Predicates:** `{ kind: "signal", name }` · `{ kind: "net", method, urlContains, status }` · `{ kind: "route", pathname }` · `{ kind: "state", path, equals }` · `{ kind: "element", query: { role, name } }` · `{ kind: "text", contains }` · `allOf` / `anyOf` / `not`.
-9. **No session?** `reticle_session { action: "list" }` and do its `next_action`. **No app connected at all?** Run `npx @reticlehq/server init` in the app's own folder yourself. **A version-skew warning?** `npx @reticlehq/server stop`, then retry.
+9. **No session?** `reticle_session { action: "list" }` and do its `next_action`. **No app connected at all?** Ask the user first — registering Reticle installs an MCP server on their machine and needs their explicit permission — then run `npx @reticlehq/server init` in the app's own folder. **A version-skew warning?** `npx @reticlehq/server stop`, then retry.
 10. **End with the Reticle result block the server gives you**, verbatim.
 11. **If your context was compacted or you lost track, run `npx @reticlehq/server context --compact` first.** It is the daemon's own record of what was proved, what failed and what is still owed.
 

@@ -201,6 +201,34 @@ test('the bay flow: bay list, bay search, phone hidden from the floor', async ()
   assert.match(sheet.data.month, /^\d{4}-\d{2}$/);
 });
 
+test('the floor sees its own message status: flat number, status and text — no names or numbers', async () => {
+  const workerToken = (
+    await call('POST', '/api/auth/login', { phone: '9876510002', pin: '1111' }, { token: null })
+  ).data.token;
+
+  const list = await call('GET', '/api/messages/worker', undefined, { token: workerToken });
+  assert.equal(list.status, 200, 'the floor may read its own status list');
+  assert.ok(list.data.messages.length > 0, 'the messages it sent are there');
+  const first = list.data.messages[0];
+  assert.ok('bay' in first && 'state' in first && 'body' in first, 'flat number, status and the text');
+  assert.ok(!('phone' in first) && !('toName' in first) && !('customerName' in first), 'no names, no numbers');
+  assert.ok(!('carNumber' in first), 'no car numbers');
+
+  // The full list stays with the owner.
+  const denied = await call('GET', '/api/messages', undefined, { token: workerToken });
+  assert.equal(denied.status, 403, 'the floor cannot open the full list');
+});
+
+test('every service carries how many times it was done', async () => {
+  const plain = await call('GET', '/api/services');
+  assert.equal(plain.status, 200);
+  const counted = await call('GET', '/api/services?counts=1');
+  assert.equal(counted.status, 200);
+  assert.ok(counted.data.services.every((s) => typeof s.count === 'number'), 'every service carries a count');
+  const waterless = counted.data.services.find((s) => s.code === 'waterless');
+  assert.ok(waterless.count >= 1, 'the waterless washes done in these tests are counted');
+});
+
 test('picking a bay on the job keeps the customer book current', async () => {
   const customer = (await call('GET', '/api/customers?q=KA04GH3456')).data.customers[0];
   const service = (await call('GET', '/api/services')).data.services[0];
@@ -244,9 +272,9 @@ test('the count sheet: day cells fill themselves, totals and package maths', asy
     photo: PIXEL_PNG,
   });
   assert.equal(labelled.status, 201);
-  // The approved template has no slots: the body is the same words every time.
-  assert.match(labelled.data.message.body, /got our full care and attention today/);
-  assert.deepEqual(JSON.parse(labelled.data.message.params), []);
+  // The one slot is the service: a custom label goes into it.
+  assert.ok(labelled.data.message.body.includes('Polish plus wax is complete for your car'));
+  assert.deepEqual(JSON.parse(labelled.data.message.params), ['Polish plus wax']);
 
   const { status, data: sheet } = await call('GET', `/api/jobs/counts?customerId=${customer.id}`);
   assert.equal(status, 200);
@@ -305,13 +333,16 @@ test('creating a job sends (simulates) the WhatsApp message with the right value
   // The customer-facing text is exactly the Meta-approved template.
   assert.ok(
     data.message.body.includes(
-      `Good Morning 🌞,\nYour car 🚗 got our full care and attention today, and it's looking spotless.\n✨ Hand-polished for a deep, mirror-like shine\n💧 Waterless wash that protected your paint and saved 200 litres of water\n🛡️ Swirl-free finish, gentle on your paint\nWishing you a safe drive and a great day ahead! 🙏`,
+      'Good Morning,\n' +
+        service.name +
+        ' is complete for your car and it is ready for you.\n' +
+        'Wishing you a safe drive and a great day ahead.',
     ),
     'message body matches the approved template',
   );
 
-  // The approved template has no body variables — nothing is filled in.
-  assert.deepEqual(JSON.parse(data.message.params), []);
+  // The approved template has one body variable — the service.
+  assert.deepEqual(JSON.parse(data.message.params), [service.name]);
 
   // The photo is really on disk and served.
   const photo = await fetch(`${base}${data.job.photoPath}`);
@@ -587,7 +618,10 @@ test('one visit with three services becomes one batch and ONE message', async ()
 
   assert.ok(data.message, 'one message went out');
   assert.equal(data.message.state, 'sent');
-  assert.ok(data.message.body.includes('got our full care and attention today'));
+  assert.ok(
+    data.message.body.includes('Interior Cleaning & Triple Foam Wash & Headlight polish is complete for your car'),
+    'every service of the visit goes into the one slot',
+  );
   assert.ok(data.jobs.every((j) => j.messageId === data.message.id), 'every job links to the message');
 
   // The customer book moved to the bay the worker confirmed.
@@ -603,6 +637,13 @@ test('one visit with three services becomes one batch and ONE message', async ()
   assert.equal(counts.used, 2);
   assert.equal(counts.remainingByService.interior, 3);
   assert.equal(counts.remainingByService.waterless, 26);
+
+  // The service counters see every service of the visit — one row per service.
+  const serviceCounts = (await call('GET', '/api/services?counts=1')).data.services;
+  const interiorCount = serviceCounts.find((s) => s.code === 'interior').count;
+  const foamCount = serviceCounts.find((s) => s.code === 'foam').count;
+  assert.ok(interiorCount >= 1, 'the interior cleaning is counted');
+  assert.ok(foamCount >= 1, 'the foam wash is counted');
 
   // A single-service visit still works the old way.
   const once = await call('POST', '/api/jobs', {
@@ -1004,7 +1045,7 @@ test('the flat flow: one person goes straight in, two people pick by name, blank
   );
   assert.equal(soloJob.status, 201);
   assert.equal(soloJob.data.message.state, 'sent');
-  assert.match(soloJob.data.message.body, /full care and attention/, 'the approved body goes out');
+  assert.match(soloJob.data.message.body, /is complete for your car/, 'the approved body goes out');
   assert.ok(!('phone' in soloJob.data.customer), 'the floor never sees the number');
 
   // The owner reads back exactly who it went to.

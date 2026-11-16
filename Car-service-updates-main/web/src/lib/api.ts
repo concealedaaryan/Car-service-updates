@@ -157,7 +157,13 @@ export const api = {
   stats: () => request<{ stats: Stats; recentJobs: Job[] }>('/api/jobs/stats'),
 
   // services
-  services: (all = false) => request<{ services: Service[] }>(`/api/services${all ? '?all=1' : ''}`),
+  services: (all = false, counts = false) => {
+    const search = new URLSearchParams();
+    if (all) search.set('all', '1');
+    if (counts) search.set('counts', '1');
+    const qs = search.toString();
+    return request<{ services: Service[] }>(`/api/services${qs ? `?${qs}` : ''}`);
+  },
   createService: (body: ServiceInput) =>
     request<{ service: Service }>('/api/services', { method: 'POST', body: JSON.stringify(body) }),
   updateService: (id: number, body: ServiceInput) =>
@@ -206,6 +212,13 @@ export const api = {
     if (params.q) search.set('q', params.q);
     if (params.limit) search.set('limit', String(params.limit));
     return request<{ messages: Message[] }>(`/api/messages?${search.toString()}`);
+  },
+  /** The floor's view: flat number, status, time and the body — nothing else. */
+  workerMessages: (params: { q?: string } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    const qs = search.toString();
+    return request<{ messages: Message[] }>(`/api/messages/worker${qs ? `?${qs}` : ''}`);
   },
   retryMessage: (id: number) =>
     request<{ ok: boolean; error: string | null; message: Message }>(`/api/messages/${id}/retry`, { method: 'POST' }),

@@ -22,21 +22,20 @@ export interface SendParams {
 }
 
 /**
- * Message body — the Meta-approved "waterless" template (English), word for
- * word. It carries no variables: every customer receives this exact text with
- * the job's photo as the header image and the studio website button.
+ * Message body — the Meta-approved template (English), word for word. Every
+ * customer receives this exact text; the only slot is {{SERVICE}}, filled
+ * with the service(s) done on this visit (one job row per service, so
+ * "Waterless Wash" or "Waterless Wash & Interior" both fit).
  */
-export const MESSAGE_TEMPLATE_TEXT = `Good Morning 🌞,
-Your car 🚗 got our full care and attention today, and it's looking spotless.
-✨ Hand-polished for a deep, mirror-like shine
-💧 Waterless wash that protected your paint and saved 200 litres of water
-🛡️ Swirl-free finish, gentle on your paint
-Wishing you a safe drive and a great day ahead! 🙏`;
+export const MESSAGE_TEMPLATE_TEXT = `Good Morning,
+{{SERVICE}} is complete for your car and it is ready for you.
+Wishing you a safe drive and a great day ahead.`;
 
 /**
- * A car can sit on file before the owner has typed its plate; the plate no
- * longer appears in the message (the approved template has no slots), but the
- * helper stays for the previews and labels that mention the car.
+ * A car can sit on file before the owner has typed its plate; the plate does
+ * not appear in the message (the approved template has one slot, for the
+ * service), but the helper stays for the previews and labels that mention
+ * the car.
  */
 export function messageCarNumber(carNumber: string | null | undefined): string {
   return carNumber && carNumber.trim() ? carNumber.trim() : ' ';
@@ -50,9 +49,9 @@ export function fillTemplate(text: string, p: SendParams): string {
     .replaceAll('{{CUSTOMER_NAME}}', p.name?.trim() || 'Customer');
 }
 
-/** The approved template has no body variables — nothing is filled in. */
-export function templateParams(_p: SendParams): string[] {
-  return [];
+/** One body parameter — the service string (one service or several joined with " & "). */
+export function templateParams(p: SendParams): string[] {
+  return [p.serviceName];
 }
 
 /**
@@ -90,11 +89,13 @@ export async function sendTheMessage(p: SendParams): Promise<SendResult> {
   }
 
   const url = `https://graph.facebook.com/${cfg.graphVersion}/${cfg.phoneNumberId}/messages`;
-  // The approved template's only variable part is the image header — the car
-  // photo. Its link must be sent every time, otherwise Meta answers
-  // "header: Format mismatch". The body text and website button live in the
-  // template itself and are sent by Meta unchanged.
-  const components: Record<string, unknown>[] = [];
+  // The body carries one parameter — the service string — and the image header
+  // carries the after-service photo. Meta rejects the send when the parameter
+  // count does not match the approved template, so exactly one body parameter
+  // goes out every time.
+  const components: Record<string, unknown>[] = [
+    { type: 'body', parameters: templateParams(p).map((text) => ({ type: 'text', text })) },
+  ];
   if (p.photoUrl) components.push({ type: 'header', parameters: [{ type: 'image', image: { link: p.photoUrl } }] });
   const payload = {
     messaging_product: 'whatsapp',

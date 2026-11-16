@@ -38,9 +38,9 @@ import { cleanPhoneInput } from '../lib/format';
 import TeamTab from './Team';
 import type { Service, WhatsappPublic } from '../lib/types';
 
-const TEMPLATE_TEXT = `Dear customer,
-
-Your car *{{CAR_NUMBER}}* parked in *{{BAY}}* — service *{{SERVICE}}* has been completed.`;
+const TEMPLATE_TEXT = `Good Morning,
+{{1}} is complete for your car and it is ready for you.
+Wishing you a safe drive and a great day ahead.`;
 
 type Tab = 'whatsapp' | 'services' | 'team' | 'about';
 

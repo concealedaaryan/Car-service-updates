@@ -93,7 +93,22 @@ export async function retryMessage(messageId: number): Promise<SendOutput> {
   if (row.state !== 'failed') throw new Error('This message was already sent — nothing to retry');
 
   const tplParams = JSON.parse(row.params || '[]') as string[];
-  const [carNumber = '', bay = '', serviceName = ''] = tplParams;
+  const [serviceName = ''] = tplParams;
+  // Older message rows stored [] or [carNumber, bay, serviceName]. The body
+  // template only needs the service string now; rebuild it from the job's
+  // batch when nothing was stored so a retry still sends the right text.
+  let resolvedService = serviceName;
+  if (!resolvedService && row.jobId) {
+    const batch = db
+      .prepare(`SELECT batch_id FROM jobs WHERE id = ?`)
+      .get(row.jobId) as { batch_id: string | null } | undefined;
+    if (batch?.batch_id) {
+      const names = db
+        .prepare(`SELECT s.name AS name FROM jobs j JOIN services s ON s.id = j.service_id WHERE j.batch_id = ? ORDER BY j.id`)
+        .all(batch.batch_id) as { name: string }[];
+      if (names.length) resolvedService = names.map((n) => n.name).join(' & ');
+    }
+  }
   const jobPhoto = row.jobId
     ? (db.prepare(`SELECT photo_path AS photoPath FROM jobs WHERE id = ?`).get(row.jobId) as
         | { photoPath: string | null }
@@ -102,9 +117,9 @@ export async function retryMessage(messageId: number): Promise<SendOutput> {
   const params: SendParams = {
     phone: row.phone,
     name: row.toName,
-    carNumber,
-    bay,
-    serviceName,
+    carNumber: '',
+    bay: null,
+    serviceName: resolvedService,
     photoUrl: absoluteUploadUrl(jobPhoto),
   };
   const cfg = getWhatsappConfig();

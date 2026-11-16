@@ -242,6 +242,77 @@ function packageSheet(): SheetBuild {
   return { name: 'Package key', widths: [26, 46, 20, 20, 18], rows };
 }
 
+/**
+ * GET /api/export/all-counts.xlsx — every customer on one sheet with the
+ * services they have had and how many times each was done.
+ */
+router.get('/all-counts.xlsx', async (_req, res, next) => {
+  try {
+    const services = db
+      .prepare(`SELECT id, name FROM services ORDER BY sort, name`)
+      .all() as { id: number; name: string }[];
+    const customers = db
+      .prepare(
+        `SELECT c.id, c.name, c.car_number AS carNumber, c.bay, c.phone
+         FROM customers c
+         ORDER BY CASE WHEN c.bay IS NULL OR c.bay = '' THEN 1 ELSE 0 END,
+                  c.bay COLLATE NOCASE, c.car_number COLLATE NOCASE`,
+      )
+      .all() as { id: number; name: string | null; carNumber: string; bay: string | null; phone: string | null }[];
+    const counts = db
+      .prepare(
+        `SELECT j.customer_id AS customerId, j.service_id AS serviceId, COUNT(*) AS n
+         FROM jobs j GROUP BY j.customer_id, j.service_id`,
+      )
+      .all() as { customerId: number; serviceId: number; n: number }[];
+
+    const byCustomer = new Map<number, Map<number, number>>();
+    for (const c of counts) {
+      const row = byCustomer.get(c.customerId) ?? new Map<number, number>();
+      row.set(c.serviceId, c.n);
+      byCustomer.set(c.customerId, row);
+    }
+
+    const header = ['Customer', 'Flat', 'Car Number', 'Phone', ...services.map((s) => s.name), 'Total'];
+    const body = customers.map((c) => {
+      const row = byCustomer.get(c.id) ?? new Map<number, number>();
+      const total = [...row.values()].reduce((sum, n) => sum + n, 0);
+      return [c.name ?? '', c.bay ?? '', c.carNumber, c.phone ?? '', ...services.map((s) => row.get(s.id) ?? 0), total];
+    });
+    const serviceTotals = services.map(
+      (s) => counts.filter((c) => c.serviceId === s.id).reduce((sum, c) => sum + c.n, 0),
+    );
+    const grandTotal = serviceTotals.reduce((sum, n) => sum + n, 0);
+
+    const buf = await buildWorkbook([
+      {
+        name: 'All customer counts',
+        widths: [22, 16, 16, 14, ...services.map(() => 14), 10],
+        rows: [
+          { cells: header.map((v) => ({ v, s: 1 })) },
+          ...body.map((r) => ({ cells: r.map((v) => ({ v })) })),
+          {
+            cells: [
+              { v: 'Total', s: 2 },
+              null,
+              null,
+              null,
+              ...serviceTotals.map((v) => ({ v, s: 2 })),
+              { v: grandTotal, s: 2 },
+            ] as (Cell | null)[],
+          },
+        ],
+        freezeRows: 1,
+      },
+    ]);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="All customer counts.xlsx"`);
+    res.send(buf);
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** GET /api/export/ledger.xlsx?month=YYYY-MM — the live workbook. */
 router.get('/ledger.xlsx', async (req, res, next) => {
   try {

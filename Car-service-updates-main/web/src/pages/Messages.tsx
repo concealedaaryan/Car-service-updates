@@ -4,6 +4,7 @@ import { MessageStateChip } from '../components/JobCard';
 import WhatsappBubble from '../components/WhatsappBubble';
 import { Alert, Button, EmptyState, PageHeader, Reveal, Row, RowArrow, Section, Segmented, Sheet, SkeletonSection } from '../components/ui';
 import { useApp } from '../context/AppContext';
+import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { api } from '../lib/api';
 import { carPlate, formatDateTime, prettyPhone, timeAgo } from '../lib/format';
@@ -13,7 +14,10 @@ type Box = 'out' | 'in';
 
 export default function Messages() {
   const { whatsapp } = useApp();
+  const { user } = useAuth();
   const { toast } = useToast();
+  // The floor sees only what it needs to know: flat number, status and time.
+  const isWorker = user?.role === 'worker';
   const [box, setBox] = useState<Box>('out');
   const [query, setQuery] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
@@ -25,14 +29,19 @@ export default function Messages() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await api.messages({ direction: box, q: query.trim() || undefined, limit: 150 });
-      setMessages(result.messages);
+      if (isWorker) {
+        const result = await api.workerMessages({ q: query.trim() || undefined });
+        setMessages(result.messages);
+      } else {
+        const result = await api.messages({ direction: box, q: query.trim() || undefined, limit: 150 });
+        setMessages(result.messages);
+      }
     } catch {
       setMessages([]);
     } finally {
       setLoading(false);
     }
-  }, [box, query]);
+  }, [box, query, isWorker]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), query ? 250 : 0);
@@ -76,7 +85,7 @@ export default function Messages() {
     <div className="stack">
       <PageHeader
         eyebrow="WhatsApp"
-        title="Messages"
+        title={isWorker ? 'Message status' : 'Messages'}
         action={
           <span className="chip" data-hue={whatsapp?.mode === 'live' ? 'emerald' : 'amber'}>
             {whatsapp?.mode === 'live' ? 'Live' : 'Simulator'}
@@ -84,14 +93,22 @@ export default function Messages() {
         }
       />
 
-      <Segmented<Box>
-        value={box}
-        onChange={setBox}
-        options={[
-          { value: 'out', label: 'Sent' },
-          { value: 'in', label: 'Received' },
-        ]}
-      />
+      {isWorker ? (
+        <Section title="Messages sent" hue="teal" aside={<span className="chip">Sent only</span>}>
+          <p className="px-4 pb-3 pt-1 text-[12px] leading-relaxed text-[#4a5468]">
+            Flat number, status and time of every update the floor sent.
+          </p>
+        </Section>
+      ) : (
+        <Segmented<Box>
+          value={box}
+          onChange={setBox}
+          options={[
+            { value: 'out', label: 'Sent' },
+            { value: 'in', label: 'Received' },
+          ]}
+        />
+      )}
 
       <div className="relative">
         <Search
@@ -101,7 +118,7 @@ export default function Messages() {
         />
         <input
           className="input pl-10"
-          placeholder="Search by customer, car number or phone"
+          placeholder={isWorker ? 'Search by flat number' : 'Search by customer, car number or phone'}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -148,14 +165,18 @@ export default function Messages() {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline justify-between gap-2">
                     <span className="truncate text-[15px] font-bold tracking-[-0.01em] text-[#0b1220]">
-                      {message.customerName ?? prettyPhone(message.phone)}
+                      {isWorker
+                        ? message.bay ?? 'Flat not set'
+                        : (message.customerName ?? prettyPhone(message.phone))}
                     </span>
                     <span className="shrink-0 text-[11px] font-medium text-[#4a5468]">{timeAgo(message.createdAt)}</span>
                   </span>
-                  <span className="mt-0.5 block truncate font-mono text-[12px] text-[#4a5468]">
-                    {message.carNumber ? carPlate(message.carNumber) : prettyPhone(message.phone)}
-                    {message.serviceName ? ` · ${message.serviceName}` : ''}
-                  </span>
+                  {isWorker ? null : (
+                    <span className="mt-0.5 block truncate font-mono text-[12px] text-[#4a5468]">
+                      {message.carNumber ? carPlate(message.carNumber) : prettyPhone(message.phone)}
+                      {message.serviceName ? ` · ${message.serviceName}` : ''}
+                    </span>
+                  )}
                   <span className="mt-1 block line-clamp-2 text-[13px] leading-snug text-[#4a5468]">
                     {message.body}
                   </span>
@@ -193,13 +214,15 @@ export default function Messages() {
             />
 
             <div className="panel hairline">
-              <Row label="To" value={`${selected.toName ?? '—'} · ${prettyPhone(selected.phone)}`} />
+              {isWorker ? null : (
+                <Row label="To" value={`${selected.toName ?? '—'} · ${prettyPhone(selected.phone)}`} />
+              )}
               <Row label="When" value={formatDateTime(selected.createdAt)} />
               <Row
                 label="Status"
                 value={selected.direction === 'in' ? 'Received from the customer' : selected.state}
               />
-              {selected.wamid ? (
+              {selected.wamid && !isWorker ? (
                 <Row
                   label="WhatsApp id"
                   value={<span className="block truncate font-mono text-[11px] font-medium text-[#4a5468]">{selected.wamid}</span>}
@@ -222,7 +245,7 @@ export default function Messages() {
               </Alert>
             ) : null}
 
-            {whatsapp?.mode === 'simulator' && selected.direction === 'out' && selected.customerId ? (
+            {!isWorker && whatsapp?.mode === 'simulator' && selected.direction === 'out' && selected.customerId ? (
               <Button variant="secondary" size="md" className="w-full" onClick={simulateReply} loading={simulating}>
                 <Reply size={16} strokeWidth={2} /> Add a test customer reply
               </Button>

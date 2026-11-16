@@ -6,6 +6,8 @@ export interface Service {
   sort: number;
   /** Counted package key: waterless | foam | interior. Custom stays null. */
   code: string | null;
+  /** How many times this service was done — only when the counts are asked for. */
+  count?: number;
 }
 
 export interface Customer {

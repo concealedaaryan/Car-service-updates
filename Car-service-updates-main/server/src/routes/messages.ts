@@ -47,6 +47,28 @@ router.get('/', (req, res) => {
   res.json({ messages });
 });
 
+/**
+ * GET /api/messages/worker — the floor's own view. Flat number, status, time
+ * and the message text only: no customer names, no phone numbers, no car
+ * numbers. The studio floor needs to know whether an update went out.
+ */
+router.get('/worker', (req, res) => {
+  const q = String(req.query.q ?? '').trim();
+  const where = q ? 'AND c.bay LIKE ?' : '';
+  const params = q ? [`%${q}%`] : [];
+  const rows = db
+    .prepare(
+      `SELECT m.id, c.bay AS bay, m.state AS state, m.body AS body, m.error AS error,
+              m.created_at AS createdAt
+       FROM messages m
+       LEFT JOIN customers c ON c.id = m.customer_id
+       WHERE m.direction = 'out' ${where}
+       ORDER BY m.id DESC LIMIT 100`,
+    )
+    .all(...params);
+  res.json({ messages: rows });
+});
+
 /** GET /api/messages/:id */
 router.get('/:id', (req, res) => {
   const row = db.prepare(`${LIST_SELECT} WHERE m.id = ?`).get(Number(req.params.id));
