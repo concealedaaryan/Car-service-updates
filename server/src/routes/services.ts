@@ -7,9 +7,18 @@ const router = Router();
 /** GET /api/services?all=1 — active services for the dropdown (all=1 includes disabled). */
 router.get('/', (req, res) => {
   const all = req.query.all === '1';
+  const wantCounts = req.query.counts === '1';
+  const countCols = wantCounts ? ', COALESCE(cnt.c, 0) AS count' : '';
+  const countJoin = wantCounts
+    ? 'LEFT JOIN (SELECT service_id, COUNT(*) AS c FROM jobs GROUP BY service_id) cnt ON cnt.service_id = s.id'
+    : '';
+  const cols = wantCounts
+    ? `${SERVICE_COLS.split(',').map((c) => `s.${c.trim()}`).join(', ')}${countCols}`
+    : SERVICE_COLS;
+  const from = wantCounts ? `services s ${countJoin}` : 'services';
   const rows = all
-    ? db.prepare(`SELECT ${SERVICE_COLS} FROM services ORDER BY sort, name`).all()
-    : db.prepare(`SELECT ${SERVICE_COLS} FROM services WHERE active = 1 ORDER BY sort, name`).all();
+    ? db.prepare(`SELECT ${cols} FROM ${from} ORDER BY sort, name`).all()
+    : db.prepare(`SELECT ${cols} FROM ${from} WHERE active = 1 ORDER BY sort, name`).all();
   res.json({ services: rows });
 });
 

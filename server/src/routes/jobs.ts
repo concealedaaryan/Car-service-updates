@@ -345,7 +345,7 @@ router.post('/', async (req, res) => {
     name: customer.name,
     carNumber: customer.carNumber,
     bay: customer.bay,
-    serviceName: picked.map((p) => p.name).join(' + '),
+    serviceName: picked.map((p) => p.name).join(' & '),
   });
   const link = db.prepare('UPDATE jobs SET message_id = ? WHERE id = ?');
   for (const id of jobIds) link.run(send.messageId, id);

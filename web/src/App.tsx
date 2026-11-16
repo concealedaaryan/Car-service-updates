@@ -65,6 +65,7 @@ function SignedIn() {
         <Route element={<Layout />}>
           <Route path="/" element={<NewJob />} />
           <Route path="/counts" element={<Counts />} />
+          <Route path="/messages" element={<Messages />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

@@ -24,12 +24,18 @@ export interface SendParams {
 /**
  * Message body — the Meta-approved template (English), word for word. Every
  * customer receives this exact text; the only slot is {{SERVICE}}, filled
- * with the service(s) done on this visit.
+ * with the service(s) done on this visit (one job row per service, so
+ * "Waterless Wash" or "Waterless Wash & Interior" both fit).
  */
 export const MESSAGE_TEMPLATE_TEXT = `Good Morning,
 {{SERVICE}} is complete for your car and it is ready for you.
 Wishing you a safe drive and a great day ahead.`;
 
+/**
+ * A car can sit on file before the owner has typed its plate; the plate does
+ * not appear in the message (the approved template has one slot, for the
+ * service), but the helper stays for the previews and labels that mention
+ * the car.
  */
 export function messageCarNumber(carNumber: string | null | undefined): string {
   return carNumber && carNumber.trim() ? carNumber.trim() : ' ';
@@ -88,7 +94,7 @@ export async function sendTheMessage(p: SendParams): Promise<SendResult> {
   // count does not match the approved template, so exactly one body parameter
   // goes out every time.
   const components: Record<string, unknown>[] = [
-    { type: 'body', parameters: params.map((text) => ({ type: 'text', text })) },
+    { type: 'body', parameters: templateParams(p).map((text) => ({ type: 'text', text })) },
   ];
   if (p.photoUrl) components.push({ type: 'header', parameters: [{ type: 'image', image: { link: p.photoUrl } }] });
   const payload = {

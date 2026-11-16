@@ -120,7 +120,21 @@ app.use('/api/sheets', requireAuth, sheetAccess, sheetsRouter);
 app.use('/api/ledger', requireAuth, requireAdmin, ledgerRouter);
 app.use('/api/export', exportRouter); // authorizes itself: session OR ?token=
 app.use('/api/import', requireAuth, requireAdmin, importRouter);
-app.use('/api/messages', requireAuth, requireAdmin, messagesRouter);
+/**
+ * Messages: the floor may read its own status list (flat number, status,
+ * time, body) and re-send a message that failed — it already sends them.
+ * Everything else (the full list with names and numbers) stays with the owner.
+ */
+app.use(
+  '/api/messages',
+  requireAuth,
+  (req, res, next) => {
+    if (req.path === '/worker') return next();
+    if (req.method === 'POST' && /^\/\d+\/retry$/.test(req.path)) return next();
+    return requireAdmin(req, res, next);
+  },
+  messagesRouter,
+);
 app.use('/api/settings', requireAuth, requireAdmin, settingsRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/whatsapp', webhookRouter); // Meta calls this one — it stays open

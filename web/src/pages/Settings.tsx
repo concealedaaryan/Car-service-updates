@@ -186,6 +186,25 @@ While ($true) {
             <Button size="sm" variant="secondary" onClick={() => void downloadWorkbook(new Date().toISOString().slice(0, 7), `Wash counts ${new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}.xlsx`)}>
               <Download size={14} /> Excel workbook now
             </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                void api
+                  .download('/api/export/all-counts.xlsx')
+                  .then((blob) => {
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'All customer counts.xlsx';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  })
+                  .catch(() => toast('Download failed', 'error'))
+              }
+            >
+              <Download size={14} /> All counts (every customer)
+            </Button>
           </div>
           <p className="text-[12px] leading-relaxed text-[#4a5468]">
             Excel locks a file while it is open, so the in-app Database page stays the always-live view; the workbook
@@ -459,11 +478,11 @@ function WhatsappTab() {
       <Section title="Template to submit to Meta" hue="amber">
         <div className="space-y-3 p-4">
           <p className="text-[13px] leading-relaxed text-[#4a5468]">
-            Create this template in WhatsApp Manager (category: Utility). The three variables map to{' '}
-            <code className="rounded bg-[rgba(11,18,32,0.06)] px-1">&#123;&#123;1&#125;&#125;</code> car number,{' '}
-            <code className="rounded bg-[rgba(11,18,32,0.06)] px-1">&#123;&#123;2&#125;&#125;</code> bay and{' '}
-            <code className="rounded bg-[rgba(11,18,32,0.06)] px-1">&#123;&#123;3&#125;&#125;</code> service — in that
-            order.
+            Create this template in WhatsApp Manager (category: Utility). It has one variable,{' '}
+            <code className="rounded bg-[rgba(11,18,32,0.06)] px-1">&#123;&#123;1&#125;&#125;</code> — the service
+            done on this visit. Sample value:{' '}
+            <code className="rounded bg-[rgba(11,18,32,0.06)] px-1">Waterless Wash & Interior</code>. When a
+            visit carries two services they are joined with " & ", so one template covers both.
           </p>
           <pre className="panel-inset whitespace-pre-wrap p-3 font-mono text-[13px] leading-relaxed text-[#0b1220]">
 {TEMPLATE_TEXT}
@@ -511,7 +530,7 @@ function ServicesTab() {
 
   const load = useCallback(async () => {
     try {
-      const result = await api.services(true);
+      const result = await api.services(true, true);
       setLocalServices(result.services);
       setServices(result.services);
     } catch {
@@ -621,6 +640,11 @@ function ServicesTab() {
                 </p>
                 {service.description ? (
                   <p className="truncate text-[12px] text-[#4a5468]">{service.description}</p>
+                ) : null}
+                {typeof service.count === 'number' ? (
+                  <span className="chip mt-1 w-fit" data-hue="teal">
+                    {service.count} done
+                  </span>
                 ) : null}
               </div>
               <Switch.Root
