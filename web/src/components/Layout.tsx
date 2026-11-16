@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { ClipboardList, Home, LogOut, MessageCircle, PlusCircle, Settings } from './icons';
+import { ChartBar, ClipboardList, Home, LogOut, MessageCircle, PlusCircle, Settings } from './icons';
 import { CTA, Sheet } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
@@ -13,6 +13,7 @@ const TABS = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/jobs', label: 'Jobs', icon: ClipboardList, end: false },
   { to: '/new', label: 'New', icon: PlusCircle, end: false },
+  { to: '/counts', label: 'Counts', icon: ChartBar, end: false },
   { to: '/messages', label: 'Messages', icon: MessageCircle, end: false },
   { to: '/settings', label: 'Settings', icon: Settings, end: false },
 ];
@@ -90,6 +91,38 @@ export default function Layout() {
                   {mode === 'live' ? 'Live' : 'Simulator'}
                 </NavLink>
               )}
+              {/* The floor gets one extra screen: the package count sheet. */}
+              {isWorker ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pressFeedback();
+                      // Back to the landing screen — and if a half-started
+                      // update is sitting there, clear it on arrival.
+                      navigate('/');
+                      window.dispatchEvent(new Event('dsu:home'));
+                    }}
+                    className="chip"
+                    data-hue="blue"
+                    data-testid="worker-home-link"
+                  >
+                    <Home size={13} />
+                    Home
+                  </button>
+                  <NavLink
+                    to="/counts"
+                    className={({ isActive }) =>
+                      `chip${isActive ? ' bg-[var(--hue-tint)] text-[var(--hue)] font-bold' : ''}`
+                    }
+                    data-hue="teal"
+                    data-testid="worker-counts-link"
+                  >
+                    <ChartBar size={13} />
+                    Counts
+                  </NavLink>
+                </>
+              ) : null}
               <button
                 type="button"
                 onClick={() => setAccountOpen(true)}

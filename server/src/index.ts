@@ -7,22 +7,36 @@ import db from './db.js';
 import { uploadsDir, webDistDir } from './paths.js';
 import { getWhatsappConfig, publicWhatsappConfig } from './settings.js';
 import { verifyPin } from './pins.js';
+import baysRouter from './routes/bays.js';
 import customersRouter from './routes/customers.js';
+import exportRouter from './routes/export.js';
+import importRouter from './routes/import.js';
 import jobsRouter from './routes/jobs.js';
+import ledgerRouter from './routes/ledger.js';
 import messagesRouter from './routes/messages.js';
+import packagesRouter from './routes/packages.js';
 import servicesRouter from './routes/services.js';
 import settingsRouter from './routes/settings.js';
+import sheetsRouter from './routes/sheets.js';
 import webhookRouter from './routes/webhook.js';
 import { SERVICE_COLS } from './util.js';
 
 const app = express();
 app.disable('x-powered-by');
 
-// CORS: same-origin by default; set CORS_ORIGIN for a separately hosted web app.
-const corsOrigins = (process.env.CORS_ORIGIN ?? '')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
+// CORS: same-origin needs nothing, so the list only matters for pages hosted
+// apart from the API — the Vercel build (set CORS_ORIGIN for it) and local
+// dev servers, which are always allowed.
+const corsOrigins = [
+  ...(process.env.CORS_ORIGIN ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+  'http://localhost:4000',
+  'http://127.0.0.1:4000',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+];
 app.use(cors(corsOrigins.length ? { origin: corsOrigins } : {}));
 
 // Photos travel as base64 data URLs so the worker flow works offline — hence the generous limit.
@@ -47,16 +61,24 @@ app.get('/api/health', (_req, res) => {
 /** Everything the app needs on first paint — once someone has signed in. */
 app.get('/api/bootstrap', requireAuth, (_req, res) => {
   const services = db.prepare(`SELECT ${SERVICE_COLS} FROM services WHERE active = 1 ORDER BY sort, name`).all();
+  const packages = db
+    .prepare(
+      `SELECT id, sort, label, name, description,
+              waterless_limit AS waterlessLimit, interior_limit AS interiorLimit, foam_limit AS foamLimit
+       FROM packages ORDER BY sort`,
+    )
+    .all();
   const unsent = db
     .prepare(
       `SELECT COUNT(*) AS c FROM jobs j
-       WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.job_id = j.id AND m.state IN ('sent','delivered','read'))`,
+       WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE (m.id = j.message_id OR m.job_id = j.id) AND m.state IN ('sent','delivered','read'))`,
     )
     .get() as { c: number };
   res.json({
     studio: { name: 'Detailing Studio' },
     whatsapp: publicWhatsappConfig(),
     services,
+    packages,
     defaultDialCode: process.env.DEFAULT_DIAL_CODE ?? '91',
     counters: { unsentJobs: unsent.c },
   });
@@ -73,16 +95,31 @@ const adminForWrites: RequestHandler = (req, res, next) =>
 
 /** Customers: searching mid-update is fine; the customer book is the owner's. */
 const customerAccess: RequestHandler = (req, res, next) =>
-  req.method === 'GET' && String(req.query.q ?? '').trim() ? next() : requireAdmin(req, res, next);
+  req.method === 'GET' && (String(req.query.q ?? '').trim() || String(req.query.bay ?? '').trim())
+    ? next()
+    : requireAdmin(req, res, next);
 
-/** Jobs: sending one is the worker's whole job; reading or deleting them is not. */
-const jobAccess: RequestHandler = (req, res, next) =>
-  req.method === 'POST' ? next() : requireAdmin(req, res, next);
+/** Jobs: sending one — and the count sheet for the car in hand — is the worker's; the rest is the owner's. */
+const jobAccess: RequestHandler = (req, res, next) => {
+  if (req.method === 'POST') return next();
+  if (req.method === 'GET' && req.path === '/counts') return next();
+  return requireAdmin(req, res, next);
+};
+
+/** Sheet screenshots: the floor reads them every morning; managing them is the owner's. */
+const sheetAccess: RequestHandler = (req, res, next) =>
+  req.method === 'GET' || req.method === 'HEAD' ? next() : requireAdmin(req, res, next);
 
 app.use('/api/auth', authRouter);
 app.use('/api/customers', requireAuth, customerAccess, customersRouter);
 app.use('/api/services', requireAuth, adminForWrites, servicesRouter);
+app.use('/api/packages', requireAuth, packagesRouter);
 app.use('/api/jobs', requireAuth, jobAccess, jobsRouter);
+app.use('/api/bays', requireAuth, baysRouter);
+app.use('/api/sheets', requireAuth, sheetAccess, sheetsRouter);
+app.use('/api/ledger', requireAuth, requireAdmin, ledgerRouter);
+app.use('/api/export', exportRouter); // authorizes itself: session OR ?token=
+app.use('/api/import', requireAuth, requireAdmin, importRouter);
 app.use('/api/messages', requireAuth, requireAdmin, messagesRouter);
 app.use('/api/settings', requireAuth, requireAdmin, settingsRouter);
 app.use('/api/users', usersRouter);
@@ -138,9 +175,9 @@ const port = Number(process.env.PORT ?? 4000);
 const server = app.listen(port, '0.0.0.0', () => {
   const cfg = getWhatsappConfig();
   // The hint stays until the owner replaces the PIN the studio was seeded with.
-  const admin = db.prepare(`SELECT pin_hash AS pinHash, phone FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`).get() as
-    | { pinHash: string; phone: string | null }
-    | undefined;
+  const admin = db
+    .prepare(`SELECT pin_hash AS pinHash, username, phone FROM users WHERE role = 'admin' ORDER BY id LIMIT 1`)
+    .get() as { pinHash: string; username: string | null; phone: string | null } | undefined;
   const firstRun = admin ? verifyPin('1234', admin.pinHash) : false;
   const lines = [
     '',
@@ -149,7 +186,7 @@ const server = app.listen(port, '0.0.0.0', () => {
     `  WhatsApp:   ${cfg.mode}${cfg.mode === 'live' && !cfg.configured ? '  (NOT CONFIGURED — open Settings → WhatsApp)' : ''}`,
     `  Sign in:    ${
       firstRun
-        ? `Owner · ${admin?.phone ? `+91 ${admin.phone}` : 'no number yet'} · PIN 1234  (change it in Settings → Team)`
+        ? `Owner · ${admin?.username ?? (admin?.phone ? `+91 ${admin.phone}` : 'no username yet')} · PIN 1234  (change it in Settings → Team)`
         : 'use a studio account'
     }`,
     `  Data:       ${path.dirname(uploadsDir())}`,

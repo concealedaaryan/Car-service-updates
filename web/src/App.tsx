@@ -5,6 +5,7 @@ import { AppProvider, useApp } from './context/AppContext';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import Customers from './pages/Customers';
+import Counts from './pages/Counts';
 import Home from './pages/Home';
 import JobDetail from './pages/JobDetail';
 import Jobs from './pages/Jobs';
@@ -56,12 +57,14 @@ function SignedIn() {
     );
   }
 
-  // Floor staff get one screen — the job they are doing right now.
+  // Floor staff get two screens — the update they are sending and the count
+  // sheet for the car in hand. Nothing else.
   if (user?.role === 'worker') {
     return (
       <Routes>
         <Route element={<Layout />}>
           <Route path="/" element={<NewJob />} />
+          <Route path="/counts" element={<Counts />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
@@ -76,6 +79,7 @@ function SignedIn() {
         <Route path="/jobs" element={<Jobs />} />
         <Route path="/jobs/:id" element={<JobDetail />} />
         <Route path="/new" element={<NewJob />} />
+        <Route path="/counts" element={<Counts />} />
         <Route path="/messages" element={<Messages />} />
         <Route path="/customers" element={<Customers />} />
         <Route path="/settings" element={<Settings />} />

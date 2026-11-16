@@ -7,7 +7,7 @@ interface AuthContextValue {
   user: SessionUser | null;
   /** true while we are still checking the saved session. */
   checking: boolean;
-  signIn: (phone: string, pin: string) => Promise<SessionUser>;
+  signIn: (username: string, pin: string) => Promise<SessionUser>;
   signOut: () => Promise<void>;
 }
 
@@ -47,8 +47,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('dsu:signed-out', onSignedOut);
   }, []);
 
-  const signIn = useCallback(async (phone: string, pin: string) => {
-    const result = await api.auth.login(phone, pin);
+  const signIn = useCallback(async (username: string, pin: string) => {
+    const result = await api.auth.login(username, pin);
     setToken(result.token);
     setUser(result.user);
     return result.user;

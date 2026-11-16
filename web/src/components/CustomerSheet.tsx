@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { cleanPhoneInput } from '../lib/format';
-import type { Customer } from '../lib/types';
+import type { Customer, Package } from '../lib/types';
 import { useToast } from '../context/ToastContext';
 import { Button, Field, Sheet } from './ui';
 
@@ -14,8 +14,10 @@ interface Props {
 }
 
 /**
- * Add or edit a customer. Car number, phone and parking bay are the three
- * fields the WhatsApp message needs, so they sit at the top.
+ * Add or edit a customer. The phone and the parking bay are what the flat
+ * flow needs — a car number can wait until the owner has it (the message
+ * then shows the plate instead of a blank). The package is picked by
+ * number — 1 to 4, the studio's four packages.
  */
 export default function CustomerSheet({ open, onClose, customer, defaultDialCode = '91', onSaved }: Props) {
   const { toast } = useToast();
@@ -25,6 +27,8 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
   const [bay, setBay] = useState('');
   const [optIn, setOptIn] = useState(true);
   const [notes, setNotes] = useState('');
+  const [packages, setPackages] = useState<Package[]>([]);
+  const [packageId, setPackageId] = useState<number | ''>('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -35,9 +39,21 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
     setBay(customer?.bay ?? '');
     setOptIn(customer ? customer.whatsappOptIn === 1 : true);
     setNotes(customer?.notes ?? '');
+    setPackageId(customer?.packageId ?? (customer?.packageName ? '' : ''));
   }, [open, customer, defaultDialCode]);
 
-  const canSave = carNumber.trim().length > 0 && phone.replace(/\D/g, '').length >= 8;
+  // The four packages load once; the owner picks by number.
+  useEffect(() => {
+    if (!open) return;
+    api
+      .packages()
+      .then((found) => setPackages(found.packages))
+      .catch(() => undefined);
+  }, [open]);
+
+  // A phone is the one must-have; the plate can be added whenever the owner
+  // gets it — the message leaves its slot blank until then.
+  const canSave = phone.replace(/\D/g, '').length >= 8;
 
   const save = async () => {
     setSaving(true);
@@ -49,6 +65,7 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
         bay,
         whatsappOptIn: optIn,
         notes,
+        packageId: packageId === '' ? null : packageId,
       };
       const result = customer
         ? await api.updateCustomer(customer.id, payload)
@@ -83,7 +100,7 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
     >
       <div className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Car number">
+          <Field label="Car number" hint="Optional — add it whenever you have it">
             <input
               className="input uppercase"
               data-testid="customer-car-number"
@@ -93,11 +110,11 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
               autoCapitalize="characters"
             />
           </Field>
-          <Field label="Parking bay">
+          <Field label="Parking flat" hint="What the worker types on the floor">
             <input
               className="input"
               data-testid="customer-bay"
-              placeholder="Bay 4"
+              placeholder="C132"
               value={bay}
               onChange={(event) => setBay(event.target.value)}
             />
@@ -126,6 +143,27 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
+        </Field>
+
+        <Field label="Package" hint="The customer's plan sets the monthly limits — pick by number.">
+          <select
+            className="input"
+            data-testid="customer-package"
+            value={packageId}
+            onChange={(event) => setPackageId(event.target.value === '' ? '' : Number(event.target.value))}
+          >
+            <option value="">No package</option>
+            {packages.map((pkg) => (
+              <option key={pkg.id} value={pkg.id}>
+                {pkg.label} · {pkg.name}
+              </option>
+            ))}
+          </select>
+          {packageId !== '' && packages.length > 0 ? (
+            <p className="mt-1.5 text-[12px] leading-relaxed text-[#4a5468]">
+              {packages.find((pkg) => pkg.id === packageId)?.description}
+            </p>
+          ) : null}
         </Field>
 
         <label className="flex items-start gap-3 rounded-2xl bg-white p-3.5 ring-1 ring-slate-200">

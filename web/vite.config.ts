@@ -30,6 +30,10 @@ export default defineConfig(({ command }) => ({
       workbox: {
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api/, /^\/uploads/],
+        // A new version takes over immediately and the next reload uses it —
+        // no stale screen keeping an old build alive on the studio phone.
+        skipWaiting: true,
+        clientsClaim: true,
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/uploads/'),

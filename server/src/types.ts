@@ -12,6 +12,8 @@ export interface Service {
   description: string | null;
   active: number; // 0 | 1 (SQLite boolean)
   sort: number;
+  /** Counted package key: waterless | foam | interior. Custom stays null. */
+  code: string | null;
   createdAt?: string;
 }
 
@@ -23,6 +25,8 @@ export interface Customer {
   bay: string | null;
   whatsappOptIn: number; // 0 | 1
   notes: string | null;
+  packageName: string | null;
+  packageCleans: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -36,6 +40,8 @@ export interface Job {
   photoPath: string | null;
   status: 'completed';
   messageId: number | null;
+  /** Typed label for the Custom tile — counts as its own row. */
+  customLabel: string | null;
   createdAt: string;
 }
 

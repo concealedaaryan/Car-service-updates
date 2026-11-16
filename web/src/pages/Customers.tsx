@@ -124,7 +124,7 @@ export default function Customers() {
                     ) : null}
                   </span>
                   <span className="mt-0.5 block truncate text-[13px] text-[#4a5468]">
-                    {customer.name ?? 'No name'} · {prettyPhone(customer.phone)}
+                    {customer.name ?? 'No name'} · {customer.phone ? prettyPhone(customer.phone) : '—'}
                   </span>
                 </span>
                 <RowArrow />
@@ -142,7 +142,7 @@ export default function Customers() {
             <div className="panel hairline">
               <Row label="Car number" value={<span className="font-mono tracking-wide">{carPlate(selected.carNumber)}</span>} />
               <Row label="Parking bay" value={selected.bay ?? '—'} />
-              <Row label="WhatsApp" value={prettyPhone(selected.phone)} />
+              <Row label="WhatsApp" value={selected.phone ? prettyPhone(selected.phone) : '—'} />
               <Row label="Messages" value={selected.whatsappOptIn ? 'Allowed' : 'Not allowed'} />
             </div>
 

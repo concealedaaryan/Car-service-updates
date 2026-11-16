@@ -1,25 +1,49 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import NumberFlow from '@number-flow/react';
-import { ArrowRight, ArrowUpRight, BellRing, CloudOff, Send } from '../components/icons';
+import { ArrowRight, ArrowUpRight, BellRing, Camera, CloudOff, ExternalLink, Send, Trash2 } from '../components/icons';
 import JobCard from '../components/JobCard';
-import { Alert, Button, EmptyState, Reveal, Section, SkeletonSection, StatTile } from '../components/ui';
+import { Alert, Button, EmptyState, Reveal, Section, SkeletonSection, StatTile, ZoneHead } from '../components/ui';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { api } from '../lib/api';
+import { api, mediaUrl } from '../lib/api';
+import { compressScreenshot } from '../lib/photo';
+import { successFeedback } from '../lib/haptics';
 import { flushPendingJobs, pendingJobs, type QueuedJob } from '../lib/queue';
-import type { Job, Stats } from '../lib/types';
+import type { Job, SheetRow, Stats } from '../lib/types';
+
+const SHEETS: { type: string; label: string; hue: string }[] = [
+  { type: 'waterless', label: 'Waterless', hue: 'blue' },
+  { type: 'interior', label: 'Interior', hue: 'amber' },
+  { type: 'foam', label: 'Foam', hue: 'teal' },
+];
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function monthLabel(month: string): string {
+  return `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`;
+}
 
 export default function Home() {
   const { whatsapp } = useApp();
   const { user } = useAuth();
   const { toast } = useToast();
+  const isOwner = user?.role === 'admin';
   const [stats, setStats] = useState<Stats | null>(null);
   const [recent, setRecent] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [queue, setQueue] = useState<QueuedJob[]>(() => pendingJobs());
   const [flushing, setFlushing] = useState(false);
+  const [sheets, setSheets] = useState<SheetRow[]>([]);
+  const [uploadType, setUploadType] = useState<string | null>(null);
+  const [history, setHistory] = useState<SheetRow[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [downloadingBook, setDownloadingBook] = useState(false);
+  const sheetFileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -33,8 +57,18 @@ export default function Home() {
     }
   }, []);
 
+  const loadSheets = useCallback(async () => {
+    try {
+      setSheets((await api.sheets()).sheets);
+      setHistory((await api.sheetsHistory({ limit: 30 })).sheets);
+    } catch {
+      setSheets([]);
+    }
+  }, []);
+
   useEffect(() => {
     void load();
+    void loadSheets();
     const onPending = () => setQueue(pendingJobs());
     window.addEventListener('dsu:pending', onPending);
     const timer = window.setInterval(() => void load(), 30_000);
@@ -42,7 +76,7 @@ export default function Home() {
       window.removeEventListener('dsu:pending', onPending);
       window.clearInterval(timer);
     };
-  }, [load]);
+  }, [load, loadSheets]);
 
   const sendQueued = async () => {
     setFlushing(true);
@@ -54,6 +88,55 @@ export default function Home() {
     if (result.sent > 0) {
       toast(`${result.sent} queued update${result.sent > 1 ? 's' : ''} sent.`, 'success');
       void load();
+    }
+  };
+
+  const onPickSheet = async (file: File | null) => {
+    const type = uploadType;
+    setUploadType(null);
+    if (!file || !type) return;
+    try {
+      const image = await compressScreenshot(file);
+      await api.uploadSheet(type, image);
+      toast('List uploaded — the floor sees it next time they open the app.', 'success');
+      successFeedback();
+      void loadSheets();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not upload that screenshot', 'error');
+    } finally {
+      if (sheetFileRef.current) sheetFileRef.current.value = '';
+    }
+  };
+
+  const removeSheet = async (id: number) => {
+    try {
+      await api.deleteSheet(id);
+      toast('Removed from the history.', 'info');
+      void loadSheets();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not remove', 'error');
+    }
+  };
+
+  const bookMonth = new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+
+  const downloadBook = async () => {
+    setDownloadingBook(true);
+    try {
+      const month = new Date().toISOString().slice(0, 7);
+      const blob = await api.download(`/api/export/ledger.xlsx?month=${month}`);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `Studio book (${monthLabel(month)}).xlsx`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast('The studio book is downloading.', 'success');
+      successFeedback();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not download the book', 'error');
+    } finally {
+      setDownloadingBook(false);
     }
   };
 
@@ -132,11 +215,11 @@ export default function Home() {
                 <span className="block truncate">New service update</span>
                 {/* The flow is drawn, not typed: three steps joined by real arrows. */}
                 <span className="mt-0.5 flex items-center gap-1.5 text-[12px] font-semibold text-white/70">
-                  <span>Photo</span>
+                  <span>Flat &amp; car</span>
                   <ArrowRight size={12} className="shrink-0 opacity-70" />
                   <span>service</span>
                   <ArrowRight size={12} className="shrink-0 opacity-70" />
-                  <span>WhatsApp</span>
+                  <span>photo</span>
                 </span>
               </span>
               <span className="cta-island bg-white text-[#0b1220]">
@@ -161,6 +244,162 @@ export default function Home() {
           >
             Saved while there was no connection. They go out automatically once the phone is back online.
           </Alert>
+        </Reveal>
+      ) : null}
+
+      {/* the owner's daily lists: upload a screenshot per kind of service */}
+      {isOwner ? (
+        <Reveal delay={130}>
+          <section className="zone" data-hue="blue">
+            <ZoneHead title="Studio lists" meta="what the floor reads each morning" />
+            <input
+              ref={sheetFileRef}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={(event) => void onPickSheet(event.target.files?.[0] ?? null)}
+            />
+            <div className="grid grid-cols-3 gap-2">
+              {SHEETS.map((sheet) => {
+                const latest = sheets.find((row) => row.serviceType === sheet.type);
+                return (
+                  <div key={sheet.type} className="panel overflow-hidden">
+                    {latest ? (
+                      <a href={mediaUrl(latest.path)} target="_blank" rel="noreferrer">
+                        <img
+                          src={mediaUrl(latest.path)}
+                          alt={`${sheet.label} list`}
+                          className="h-28 w-full object-cover object-top"
+                          loading="lazy"
+                        />
+                      </a>
+                    ) : (
+                      <div className="grid h-28 w-full place-items-center bg-[var(--hue-tint)] text-[var(--hue)]">
+                        <Camera size={22} />
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-1 px-1.5 py-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadType(sheet.type);
+                          sheetFileRef.current?.click();
+                        }}
+                        className="truncate text-[11px] font-bold text-[#0b1220] hover:underline"
+                        data-testid={`upload-sheet-${sheet.type}`}
+                      >
+                        {sheet.label} +
+                      </button>
+                      {latest ? (
+                        <button
+                          type="button"
+                          aria-label={`Open the latest ${sheet.label} list`}
+                          onClick={() => {
+                            setHistoryOpen(true);
+                          }}
+                          className="shrink-0 text-[var(--hue)]"
+                        >
+                          <ExternalLink size={13} />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="px-1 pt-2 text-[11px] leading-relaxed text-[#4a5468]">
+              New ones replace the old on the worker screens; every upload keeps its date in the history.
+            </p>
+          </section>
+        </Reveal>
+      ) : null}
+
+      {isOwner && sheets.length > 0 ? (
+        <Reveal delay={140}>
+          {historyOpen ? (
+            <Section
+              title="Recently uploaded lists"
+              hue="blue"
+              aside={
+                <button
+                  type="button"
+                  onClick={() => setHistoryOpen(false)}
+                  className="zone-meta font-semibold underline"
+                >
+                  Hide
+                </button>
+              }
+            >
+              {history.map((sheet) => (
+                <a
+                  key={sheet.id}
+                  href={mediaUrl(sheet.path)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="panel hairline group row flex items-center gap-3 px-4 py-2.5"
+                >
+                  <img
+                    src={mediaUrl(sheet.path)}
+                    alt=""
+                    className="h-9 w-14 shrink-0 rounded-[0.55rem] object-cover object-top"
+                    loading="lazy"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-bold text-[#0b1220]">
+                      {SHEETS.find((s) => s.type === sheet.serviceType)?.label ?? sheet.serviceType} list
+                    </span>
+                    <span className="block text-[11px] text-[#4a5468]">
+                      {new Date(sheet.createdAt.replace(' ', 'T')).toLocaleString(undefined, {
+                        day: 'numeric',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                      {sheet.uploadedBy ? ` · by ${sheet.uploadedBy}` : ''}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Delete this upload"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      void removeSheet(sheet.id);
+                    }}
+                    className="shrink-0 p-1.5 text-[#4a5468] hover:text-[var(--hue)]"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </a>
+              ))}
+            </Section>
+          ) : null}
+        </Reveal>
+      ) : null}
+
+      {/* the month's print, styled and filled like the studio's green book */}
+      {isOwner ? (
+        <Reveal delay={150}>
+          <section className="zone" data-hue="amber">
+            <ZoneHead title="The book" meta={bookMonth} />
+            <div className="panel px-4 py-4">
+              <p className="text-[13px] leading-relaxed text-[#4a5468]">
+                The whole month printed like the green studio book — client tiles, split registration numbers,
+                day marks — filled straight from the database, so nobody writes it by hand again.
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <Button
+                  data-testid="download-book"
+                  onClick={() => void downloadBook()}
+                  loading={downloadingBook}
+                >
+                  Download the book (Excel)
+                </Button>
+                <Link to="/counts" className="text-[13px] font-bold text-[#0b1220] hover:underline">
+                  Open the counts ledger
+                </Link>
+              </div>
+            </div>
+          </section>
         </Reveal>
       ) : null}
 

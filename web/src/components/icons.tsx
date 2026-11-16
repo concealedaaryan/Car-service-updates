@@ -17,10 +17,12 @@ import {
   Check as PhCheck,
   CheckCircle as PhCheckCircle,
   Checks as PhChecks,
+  ChartBar as PhChartBar,
   CircleNotch as PhCircleNotch,
   ClipboardText as PhClipboardText,
   CloudSlash as PhCloudSlash,
   Copy as PhCopy,
+  DownloadSimple as PhDownloadSimple,
   GearSix as PhGearSix,
   House as PhHouse,
   Info as PhInfo,
@@ -93,11 +95,13 @@ export const Car = icon(PhCar);
 export const Check = icon(PhCheck);
 export const CheckCheck = icon(PhChecks);
 export const CheckCircle2 = icon(PhCheckCircle);
+export const ChartBar = icon(PhChartBar);
 export const ChevronLeft = icon(PhCaretLeft);
 export const ChevronRight = icon(PhCaretRight);
 export const ClipboardList = icon(PhClipboardText);
 export const CloudOff = icon(PhCloudSlash);
 export const Copy = icon(PhCopy);
+export const Download = icon(PhDownloadSimple);
 export const Delete = icon(PhBackspace);
 export const ExternalLink = icon(PhArrowSquareOut);
 export const Home = icon(PhHouse);

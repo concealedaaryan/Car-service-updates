@@ -1,11 +1,17 @@
 import type {
+  Bay,
   BootstrapData,
+  CountsSheet,
   CreateJobResult,
   Customer,
+  ImportResult,
   Job,
+  LedgerData,
   Message,
+  Package,
   Service,
   SessionUser,
+  SheetRow,
   Stats,
   StudioUser,
   WhatsappPublic,
@@ -29,12 +35,12 @@ export class ApiError extends Error {
 const TOKEN_KEY = 'dsu.token';
 
 /**
- * Where the API lives. Empty means "the same origin as this page" — how the app
- * runs when the server serves the built web app itself. Set VITE_API_BASE when
- * the web app is hosted apart from the API (web on Vercel, API on its own
- * host), e.g. VITE_API_BASE=https://api.studio.example.com
+ * Where the API lives. Empty means "the same origin as this page" — how the
+ * app runs when the server serves the built web app itself (start.bat opens
+ * http://localhost:4000, and the API is right there). The Vercel build sets
+ * VITE_API_BASE (see web/vercel.json) to point at the hosted API.
  */
-export const API_BASE = (import.meta.env.VITE_API_BASE ?? 'https://car-service-updates-production.up.railway.app').replace(/\/+$/, '');
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '');
 
 /** An absolute URL for a file the API serves — the job photos live under /uploads. */
 export function mediaUrl(path: string | null | undefined): string {
@@ -83,10 +89,18 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export interface CreateJobPayload {
-  customerId: number;
-  serviceId: number;
+  /** The car on file — absent when the worker typed a plate by hand. */
+  customerId?: number;
+  /** A plate typed by hand (temp plate or a car not on file): plate + bay. */
+  manualCar?: { carNumber: string; bay?: string | null };
+  /** One visit can carry several services — the server batches and sends ONE message. */
+  services?: { serviceId: number; customLabel?: string | null }[];
   worker?: string;
   photo?: string | null;
+  /** The bay picked in the flow — keeps the customer book current. */
+  bay?: string | null;
+  /** Typed label for the Custom service — counts as its own row. */
+  customLabel?: string | null;
 }
 
 /** The API accepts booleans or 0/1 for the flag fields. */
@@ -97,6 +111,10 @@ export interface CustomerInput {
   bay?: string | null;
   whatsappOptIn?: number | boolean;
   notes?: string | null;
+  packageName?: string | null;
+  packageCleans?: number | null;
+  /** Package 1–4 from the dropdown. */
+  packageId?: number | null;
 }
 
 export interface ServiceInput {
@@ -107,11 +125,11 @@ export interface ServiceInput {
 
 export const api = {
   auth: {
-    /** The number and PIN are the whole sign-in — the server decides the role. */
-    login: (phone: string, pin: string) =>
+    /** The username and password are the whole sign-in — the server decides the role. */
+    login: (username: string, pin: string) =>
       request<{ token: string; user: SessionUser }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ phone, pin }),
+        body: JSON.stringify({ username, pin }),
       }),
     me: () => request<{ user: SessionUser }>('/api/auth/me'),
     logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
@@ -119,12 +137,20 @@ export const api = {
 
   users: {
     list: () => request<{ users: StudioUser[] }>('/api/users'),
-    create: (body: { name: string; role: SessionUser['role']; phone: string; pin: string }) =>
+    create: (body: { name: string; role: SessionUser['role']; username?: string; phone?: string; pin: string }) =>
       request<{ user: StudioUser }>('/api/users', { method: 'POST', body: JSON.stringify(body) }),
     update: (
       id: number,
-      body: { name?: string; role?: SessionUser['role']; phone?: string; pin?: string; active?: boolean },
+      body: {
+        name?: string;
+        role?: SessionUser['role'];
+        username?: string;
+        phone?: string;
+        pin?: string;
+        active?: boolean;
+      },
     ) => request<{ user: StudioUser }>(`/api/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+    remove: (id: number) => request<{ ok: boolean }>(`/api/users/${id}`, { method: 'DELETE' }),
   },
 
   bootstrap: () => request<BootstrapData>('/api/bootstrap'),
@@ -141,6 +167,10 @@ export const api = {
   // customers
   customers: (q?: string) =>
     request<{ customers: Customer[] }>(`/api/customers${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  /** The cars parked in one bay — how the floor picks the right car. */
+  customersByBay: (bay: string) =>
+    request<{ customers: Customer[] }>(`/api/customers?bay=${encodeURIComponent(bay)}`),
+  bays: () => request<{ bays: Bay[] }>('/api/bays'),
   createCustomer: (body: CustomerInput) =>
     request<{ customer: Customer }>('/api/customers', { method: 'POST', body: JSON.stringify(body) }),
   updateCustomer: (id: number, body: CustomerInput) =>
@@ -159,6 +189,11 @@ export const api = {
   },
   job: (id: number) =>
     request<{ job: Job; customer: Customer; service: Service; messages: Message[] }>(`/api/jobs/${id}`),
+  /** The car's count sheet: rows = services, columns = days of the month. */
+  counts: (customerId: number, month?: string) => {
+    const qs = month ? `&month=${encodeURIComponent(month)}` : '';
+    return request<CountsSheet>(`/api/jobs/counts?customerId=${customerId}${qs}`);
+  },
   createJob: (payload: CreateJobPayload) =>
     request<CreateJobResult>('/api/jobs', { method: 'POST', body: JSON.stringify(payload) }),
   deleteJob: (id: number) => request<{ ok: boolean }>(`/api/jobs/${id}`, { method: 'DELETE' }),
@@ -193,4 +228,55 @@ export const api = {
       '/api/settings/whatsapp/test',
       { method: 'POST', body: JSON.stringify({ phone }) },
     ),
+
+  // packages 1–4
+  packages: () => request<{ packages: Package[] }>('/api/packages'),
+
+  // the studio's screenshot lists (waterless / interior / foam)
+  sheets: () => request<{ sheets: SheetRow[] }>('/api/sheets'),
+  sheetsHistory: (params: { type?: string; date?: string; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.type) search.set('type', params.type);
+    if (params.date) search.set('date', params.date);
+    if (params.limit) search.set('limit', String(params.limit));
+    return request<{ sheets: SheetRow[] }>(`/api/sheets/history?${search.toString()}`);
+  },
+  uploadSheet: (serviceType: string, image: string) =>
+    request<{ sheet: SheetRow }>('/api/sheets', {
+      method: 'POST',
+      body: JSON.stringify({ serviceType, image }),
+    }),
+  deleteSheet: (id: number) => request<{ ok: boolean }>(`/api/sheets/${id}`, { method: 'DELETE' }),
+
+  // the whole studio's book: every customer across the month
+  ledger: (month?: string) =>
+    request<LedgerData>(`/api/ledger${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+
+  // the owner's Excel / Google Sheets mirror
+  /**
+   * A real file download with the signed-in session (xlsx). Returns the blob so
+   * the page can save it from JS.
+   */
+  download: async (path: string): Promise<Blob> => {
+    const headers: Record<string, string> = {};
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let res: Response;
+    try {
+      res = await fetch(`${API_BASE}${path}`, { headers });
+    } catch {
+      throw new ApiError(0, "Can't reach the studio server. Check the Wi-Fi and try again.");
+    }
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      throw new ApiError(res.status, typeof data.error === 'string' ? data.error : `Download failed (${res.status})`);
+    }
+    return res.blob();
+  },
+  exportToken: () => request<{ token: string }>('/api/export/token'),
+  rotateExportToken: () => request<{ token: string }>('/api/export/token/rotate', { method: 'POST' }),
+
+  // bring the owner's filled Excel into the database
+  importCustomers: (dataUrl: string) =>
+    request<ImportResult>('/api/import/customers', { method: 'POST', body: JSON.stringify({ file: dataUrl }) }),
 };

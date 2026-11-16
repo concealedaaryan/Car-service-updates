@@ -174,20 +174,22 @@ export default function JobDetail() {
           <Row
             label="Phone"
             value={
-              <span className="flex items-center justify-end gap-3">
-                <a href={`tel:${customer.phone}`} className="font-semibold text-[#0b1220]">
-                  {prettyPhone(customer.phone)}
-                </a>
-                <a
-                  href={`https://wa.me/${customer.phone.replace(/\D/g, '')}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="chip chip-solid hit"
-                  data-hue="teal"
-                >
-                  <MessageCircle size={12} strokeWidth={2.4} /> Chat
-                </a>
-              </span>
+              customer.phone ? (
+                <span className="flex items-center justify-end gap-3">
+                  <a href={`tel:${customer.phone}`} className="font-semibold text-[#0b1220]">
+                    {prettyPhone(customer.phone)}
+                  </a>
+                  <a
+                    href={`https://wa.me/${customer.phone.replace(/\D/g, '')}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="chip chip-solid hit"
+                    data-hue="teal"
+                  >
+                    <MessageCircle size={12} strokeWidth={2.4} /> Chat
+                  </a>
+                </span>
+              ) : '—'
             }
           />
           <Row label="Parking bay" value={customer.bay ?? '—'} />

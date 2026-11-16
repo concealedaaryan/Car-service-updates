@@ -194,6 +194,168 @@ const migrations: Migration[] = [
       for (const [name, phone] of seeded) assign.run(phone, name);
     },
   },
+  {
+    id: 8,
+    name: 'bay flow: service codes, packages, custom labels, floor services and starter cars',
+    run: (d) => {
+      const addColumn = (table: string, column: string, ddl: string) => {
+        const cols = d.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as { name: string }[];
+        if (!cols.some((c) => c.name === column)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+      };
+      addColumn('services', 'code', 'code TEXT');
+      addColumn('customers', 'package_name', 'package_name TEXT');
+      addColumn('customers', 'package_cleans', 'package_cleans INTEGER');
+      addColumn('jobs', 'custom_label', 'custom_label TEXT');
+
+      // The floor's four tiles: three counted packages plus a typed "Custom".
+      const tiles: [string, string, number, string | null][] = [
+        ['Waterless Wash', 'Waterless spray-and-wipe clean', 1, 'waterless'],
+        ['Triple Foam Wash', 'Triple foam wash and rinse', 2, 'foam'],
+        ['Interior Cleaning', 'Cabin vacuum, wipe and dress', 3, 'interior'],
+        ['Custom', 'Anything else — the worker types what it was', 4, null],
+      ];
+      const findService = d.prepare('SELECT id FROM services WHERE name = ?');
+      const insertService = d.prepare('INSERT INTO services (name, description, active, sort, code) VALUES (?, ?, 1, ?, ?)');
+      for (const [name, description, sort, code] of tiles) {
+        if (!findService.get(name)) insertService.run(name, description, sort, code);
+      }
+      d.prepare(
+        `UPDATE services SET code = CASE name
+          WHEN 'Waterless Wash' THEN 'waterless'
+          WHEN 'Triple Foam Wash' THEN 'foam'
+          WHEN 'Interior Cleaning' THEN 'interior'
+          ELSE code END`,
+      ).run();
+      // The four floor tiles are the only active services; anything else
+      // waits switched off in Settings, still readable by the owner.
+      d.prepare(
+        `UPDATE services SET active = CASE WHEN name IN ('Waterless Wash','Triple Foam Wash','Interior Cleaning','Custom') THEN 1 ELSE 0 END`,
+      ).run();
+
+      // Starter cars so the bay -> plate flow has data on day one. The owner
+      // replaces these with the real list (same format, see the export sheet)
+      // once they have it — this only fills an empty customer book.
+      const customers = d.prepare('SELECT COUNT(*) AS c FROM customers').get() as { c: number };
+      if (customers.c > 0) return;
+      const cars: [string, string, string | null, string, string | null, number | null][] = [
+        // bay, car number, owner name, phone, package name, cleans per cycle
+        ['Bay 1', 'KA01AB1001', 'Ramesh Kumar', '+919800000001', 'Monthly 12', 12],
+        ['Bay 1', 'KA02CD2002', 'Suresh Singh', '+919800000002', 'Monthly 16', 16],
+        ['Bay 2', 'KA03EF3003', 'Amit Gupta', '+919800000003', null, null],
+        ['Bay 2', 'KA04GH4004', 'Vijay Rao', '+919800000004', 'Monthly 8', 8],
+        ['Bay 2', 'KA05IJ5005', null, '+919800000005', null, null],
+        ['Bay 3', 'KA06KL6006', 'Deepak Patel', '+919800000006', 'Monthly 12', 12],
+        ['Bay 3', 'KA07MN7007', null, '+919800000007', null, null],
+        ['Bay 4', 'KA08OP8008', 'Rakesh Yadav', '+919800000008', 'Monthly 16', 16],
+        ['Bay 4', 'KA09QR9009', 'Naresh Joshi', '+919800000009', 'Monthly 12', 12],
+        ['Bay 4', 'KA10ST1010', null, '+919800000010', null, null],
+      ];
+      const insertCustomer = d.prepare(
+        `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes, package_name, package_cleans)
+         VALUES (?, ?, ?, ?, 1, 'Sample database slot — replace with the real car list', ?, ?)`,
+      );
+      for (const c of cars) insertCustomer.run(c[2], c[3], c[1], c[0], c[4], c[5]);
+    },
+  },
+  {
+    id: 9,
+    name: 'packages 1-4, sheet uploads and batched service jobs',
+    run: (d) => {
+      d.exec(`
+        CREATE TABLE packages (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sort INTEGER NOT NULL UNIQUE,
+          label TEXT NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT,
+          waterless_limit INTEGER NOT NULL DEFAULT 0,
+          interior_limit INTEGER NOT NULL DEFAULT 0,
+          foam_limit INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE service_lists (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          service_type TEXT NOT NULL,
+          path TEXT NOT NULL,
+          uploaded_by TEXT,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+      `);
+      const cols = d.prepare(`SELECT name FROM pragma_table_info('customers')`).all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'package_id')) {
+        d.exec('ALTER TABLE customers ADD COLUMN package_id INTEGER');
+      }
+      const jobCols = d.prepare(`SELECT name FROM pragma_table_info('jobs')`).all() as { name: string }[];
+      if (!jobCols.some((c) => c.name === 'batch_id')) {
+        d.exec('ALTER TABLE jobs ADD COLUMN batch_id TEXT');
+      }
+      // The four packages from the treatments card. Limits are per service per
+      // month; the owner picks one of these by number on each customer.
+      const count = d.prepare('SELECT COUNT(*) AS c FROM packages').get() as { c: number };
+      if (count.c === 0) {
+        const insert = d.prepare(
+          `INSERT INTO packages (sort, label, name, description, waterless_limit, interior_limit, foam_limit)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        );
+        insert.run(1, 'Package 1', 'Premium Monthly', 'Daily waterless wash & wax incl. glass and tyre polish — 30 waterless washes per month', 30, 0, 0);
+        insert.run(2, 'Package 2', 'Combo Super Saver', '30 waterless washes + wax, plus 4 interior cleanings a month', 30, 4, 0);
+        insert.run(3, 'Package 3', 'Combo Bestselling', '26 waterless washes + wax, 4 interior cleanings and 4 triple foam washes a month', 26, 4, 4);
+        insert.run(4, "Package 4 — King's / Queen's", "King's / Queen's", '26 waterless washes, 30 daily interior cleanings, 4 foam washes and weekly waxing', 26, 30, 4);
+      }
+    },
+  },
+  {
+    id: 10,
+    name: 'catch-up: older studio books that skipped the bay-flow columns',
+    run: (d) => {
+      // Some databases were built by a variant app whose migration #8 was a
+      // different change, so the log says "applied" while the columns the bay
+      // flow needs were never added. Everything below is guarded and safe to
+      // run on any book — it only fills what is genuinely missing.
+      const hasColumn = (table: string, column: string) =>
+        (d.prepare(`SELECT name FROM pragma_table_info('${table}')`).all() as { name: string }[]).some(
+          (c) => c.name === column,
+        );
+      if (!hasColumn('services', 'code')) d.exec(`ALTER TABLE services ADD COLUMN code TEXT`);
+      if (!hasColumn('customers', 'package_name')) d.exec(`ALTER TABLE customers ADD COLUMN package_name TEXT`);
+      if (!hasColumn('customers', 'package_cleans')) d.exec(`ALTER TABLE customers ADD COLUMN package_cleans INTEGER`);
+      if (!hasColumn('jobs', 'custom_label')) d.exec(`ALTER TABLE jobs ADD COLUMN custom_label TEXT`);
+
+      // The floor's four tiles, exactly as migration 8 seeds them.
+      const tiles: [string, string, number, string | null][] = [
+        ['Waterless Wash', 'Waterless spray-and-wipe clean', 1, 'waterless'],
+        ['Triple Foam Wash', 'Triple foam wash and rinse', 2, 'foam'],
+        ['Interior Cleaning', 'Cabin vacuum, wipe and dress', 3, 'interior'],
+        ['Custom', 'Anything else — the worker types what it was', 4, null],
+      ];
+      const findService = d.prepare('SELECT id FROM services WHERE name = ?');
+      const insertService = d.prepare('INSERT INTO services (name, description, active, sort, code) VALUES (?, ?, 1, ?, ?)');
+      for (const [name, description, sort, code] of tiles) {
+        if (!findService.get(name)) insertService.run(name, description, sort, code);
+      }
+      d.prepare(
+        `UPDATE services SET code = CASE name
+          WHEN 'Waterless Wash' THEN 'waterless'
+          WHEN 'Triple Foam Wash' THEN 'foam'
+          WHEN 'Interior Cleaning' THEN 'interior'
+          ELSE code END`,
+      ).run();
+      d.prepare(
+        `UPDATE services SET active = CASE WHEN name IN ('Waterless Wash','Triple Foam Wash','Interior Cleaning','Custom') THEN 1 ELSE 0 END`,
+      ).run();
+    },
+  },
+  {
+    id: 11,
+    name: 'sign in with a username',
+    run: (d) => {
+      const columns = d.prepare(`SELECT name FROM pragma_table_info('users')`).all() as { name: string }[];
+      if (!columns.some((column) => column.name === 'username')) {
+        d.exec('ALTER TABLE users ADD COLUMN username TEXT');
+      }
+      // Usernames are unique when set; accounts can still sign in by phone.
+      d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL');
+    },
+  },
 ];
 
 function runMigrations() {
