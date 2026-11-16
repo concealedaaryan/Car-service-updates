@@ -40,22 +40,11 @@ import { cleanPhoneInput } from '../lib/format';
 import TeamTab from './Team';
 import type { Service, WhatsappPublic } from '../lib/types';
 
-<<<<<<< HEAD
 const TEMPLATE_TEXT = `Good Morning,
 {{1}} is complete for your car and it is ready for you.
 Wishing you a safe drive and a great day ahead.`;
 
-type Tab = 'whatsapp' | 'services' | 'team' | 'about';
-=======
-const TEMPLATE_TEXT = `Good Morning 🌞,
-Your car 🚗 got our full care and attention today, and it's looking spotless.
-✨ Hand-polished for a deep, mirror-like shine
-💧 Waterless wash that protected your paint and saved 200 litres of water
-🛡️ Swirl-free finish, gentle on your paint
-Wishing you a safe drive and a great day ahead! 🙏`;
-
 type Tab = 'whatsapp' | 'services' | 'spreadsheet' | 'team' | 'about';
->>>>>>> origin/main
 
 export default function Settings() {
   const [tab, setTab] = useState<Tab>('whatsapp');
