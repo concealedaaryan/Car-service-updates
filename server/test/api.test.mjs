@@ -252,12 +252,26 @@ test('the count sheet: day cells fill themselves, totals and package maths', asy
     name: 'Counted car',
     phone: '+919876502001',
     carNumber: 'KA11CC0001',
+    carModel: 'Swift VXi',
     bay: 'Bay 11',
     packageName: 'Monthly 10',
     packageCleans: 10,
   });
   assert.equal(created.status, 201);
   const customer = created.data.customer;
+  assert.equal(customer.carModel, 'Swift VXi');
+
+  const updated = await call('PUT', `/api/customers/${customer.id}`, {
+    name: 'Counted car',
+    phone: '+919876502001',
+    carNumber: 'KA11CC0001',
+    carModel: 'Creta SX',
+    bay: 'Bay 11',
+    packageName: 'Monthly 10',
+    packageCleans: 10,
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.customer.carModel, 'Creta SX');
   const services = (await call('GET', '/api/services')).data.services;
   const waterless = services.find((service) => service.code === 'waterless');
   const foam = services.find((service) => service.code === 'foam');
@@ -265,6 +279,9 @@ test('the count sheet: day cells fill themselves, totals and package maths', asy
 
   await call('POST', '/api/jobs', { customerId: customer.id, serviceId: waterless.id, photo: PIXEL_PNG });
   await call('POST', '/api/jobs', { customerId: customer.id, serviceId: foam.id, photo: PIXEL_PNG });
+  const listed = (await call('GET', '/api/jobs?q=KA11CC0001')).data.jobs;
+  assert.ok(listed.length >= 2, 'the jobs list carries the car');
+  assert.equal(listed[0].carModel, 'Creta SX', 'the jobs list carries the car model');
   const labelled = await call('POST', '/api/jobs', {
     customerId: customer.id,
     serviceId: custom.id,

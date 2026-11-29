@@ -10,7 +10,7 @@ const router = Router();
 
 const LIST_SELECT = `
   SELECT ${JOB_COLS},
-    c.name AS customerName, c.phone AS customerPhone, c.car_number AS carNumber, c.bay AS bay,
+    c.name AS customerName, c.phone AS customerPhone, c.car_number AS carNumber, c.car_model AS carModel, c.bay AS bay,
     (SELECT m.state FROM messages m WHERE (m.id = j.message_id OR m.job_id = j.id) AND m.direction = 'out' ORDER BY m.id DESC LIMIT 1) AS messageState,
     (SELECT m.id    FROM messages m WHERE (m.id = j.message_id OR m.job_id = j.id) AND m.direction = 'out' ORDER BY m.id DESC LIMIT 1) AS messageId
   FROM jobs j

@@ -22,6 +22,8 @@ export interface Customer {
   name: string | null;
   phone: string; // E.164, e.g. +919876543210
   carNumber: string;
+  /** Free text, e.g. "Swift VXi" — the model shown under the plate. */
+  carModel: string | null;
   bay: string | null;
   whatsappOptIn: number; // 0 | 1
   notes: string | null;

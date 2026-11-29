@@ -24,6 +24,7 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [carNumber, setCarNumber] = useState('');
+  const [carModel, setCarModel] = useState('');
   const [bay, setBay] = useState('');
   const [optIn, setOptIn] = useState(true);
   const [notes, setNotes] = useState('');
@@ -36,6 +37,7 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
     setName(customer?.name ?? '');
     setPhone(customer?.phone ?? (defaultDialCode ? `+${defaultDialCode} ` : ''));
     setCarNumber(customer?.carNumber ?? '');
+    setCarModel(customer?.carModel ?? '');
     setBay(customer?.bay ?? '');
     setOptIn(customer ? customer.whatsappOptIn === 1 : true);
     setNotes(customer?.notes ?? '');
@@ -62,6 +64,7 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
         name,
         phone,
         carNumber,
+        carModel: carModel.trim() || null,
         bay,
         whatsappOptIn: optIn,
         notes,
@@ -120,6 +123,17 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
             />
           </Field>
         </div>
+
+        <Field label="Car model" hint="Optional — shown under the plate, e.g. Swift VXi">
+          <input
+            className="input"
+            data-testid="customer-car-model"
+            placeholder="Swift VXi"
+            value={carModel}
+            onChange={(event) => setCarModel(event.target.value)}
+            maxLength={60}
+          />
+        </Field>
 
         <Field
           label="WhatsApp number"

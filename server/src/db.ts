@@ -356,6 +356,16 @@ const migrations: Migration[] = [
       d.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username) WHERE username IS NOT NULL');
     },
   },
+  {
+    id: 12,
+    name: 'car model on each car',
+    run: (d) => {
+      const columns = d.prepare(`SELECT name FROM pragma_table_info('customers')`).all() as { name: string }[];
+      if (!columns.some((column) => column.name === 'car_model')) {
+        d.exec('ALTER TABLE customers ADD COLUMN car_model TEXT');
+      }
+    },
+  },
 ];
 
 function runMigrations() {

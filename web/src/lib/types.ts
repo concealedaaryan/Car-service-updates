@@ -16,6 +16,8 @@ export interface Customer {
   /** Hidden from worker accounts — the server keeps the number to itself. */
   phone?: string;
   carNumber: string;
+  /** Free text, e.g. "Swift VXi" — shown under the plate. */
+  carModel: string | null;
   bay: string | null;
   whatsappOptIn: number;
   notes: string | null;
@@ -86,6 +88,8 @@ export interface Job {
   customerName: string | null;
   customerPhone: string;
   carNumber: string;
+  /** The car's model, e.g. "Swift VXi" — shown under the plate. */
+  carModel: string | null;
   bay: string | null;
   messageState: string | null;
   messageId: number | null;

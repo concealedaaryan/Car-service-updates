@@ -35,7 +35,7 @@ export function asBool01(value: unknown, fallback = 1): number {
 }
 
 // Column aliases (snake_case -> camelCase) shared by the routes.
-export const CUSTOMER_COLS = `id, name, phone, car_number AS carNumber, bay,
+export const CUSTOMER_COLS = `id, name, phone, car_number AS carNumber, car_model AS carModel, bay,
   whatsapp_opt_in AS whatsappOptIn, notes, package_name AS packageName,
   package_cleans AS packageCleans, package_id AS packageId,
   created_at AS createdAt, updated_at AS updatedAt`;

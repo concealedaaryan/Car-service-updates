@@ -268,6 +268,7 @@ export default function NewJob() {
       id: 0,
       name: null,
       carNumber: plate.toUpperCase(),
+      carModel: null,
       bay: selectedBay,
       whatsappOptIn: 1,
       notes: null,

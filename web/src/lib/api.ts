@@ -108,6 +108,7 @@ export interface CustomerInput {
   name?: string | null;
   phone?: string;
   carNumber?: string;
+  carModel?: string | null;
   bay?: string | null;
   whatsappOptIn?: number | boolean;
   notes?: string | null;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ClipboardList, Search } from '../components/icons';
 import JobCard from '../components/JobCard';
@@ -37,6 +37,23 @@ export default function Jobs() {
 
   // The band carries what the list is: the studio's work, or the backlog waiting on a person.
   const listHue = filter === 'unsent' ? 'amber' : 'teal';
+
+  // Flats first, cars under them: jobs group by the flat on the car, so one
+  // flat with three cars reads as one block. Cars with no flat sit last.
+  const groups = useMemo(() => {
+    const byFlat = new Map<string, Job[]>();
+    for (const job of jobs) {
+      const flat = job.bay?.trim() || '';
+      const list = byFlat.get(flat) ?? [];
+      list.push(job);
+      byFlat.set(flat, list);
+    }
+    return [...byFlat.entries()].sort(([a], [b]) => {
+      if (!a) return 1;
+      if (!b) return -1;
+      return a.localeCompare(b, undefined, { numeric: true });
+    });
+  }, [jobs]);
 
   return (
     <div className="stack">
@@ -80,19 +97,22 @@ export default function Jobs() {
         />
       ) : (
         <Reveal delay={60}>
-          <Section
-            title="Jobs on the floor"
-            hue={listHue}
-            aside={
-              <span className="chip">
-                {jobs.length} job{jobs.length === 1 ? '' : 's'}
-              </span>
-            }
-          >
-            {jobs.map((job) => (
-              <JobCard key={job.id} job={job} />
-            ))}
-          </Section>
+          {groups.map(([flat, flatJobs], index) => (
+            <Section
+              key={flat || 'no-flat'}
+              title={flat || 'No flat yet'}
+              hue={index % 2 === 0 ? listHue : listHue === 'teal' ? 'blue' : 'teal'}
+              aside={
+                <span className="chip">
+                  {flatJobs.length} job{flatJobs.length === 1 ? '' : 's'}
+                </span>
+              }
+            >
+              {flatJobs.map((job) => (
+                <JobCard key={job.id} job={job} />
+              ))}
+            </Section>
+          ))}
         </Reveal>
       )}
     </div>

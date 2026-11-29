@@ -84,7 +84,7 @@ export default function JobCard({ job }: { job: Job }) {
         </span>
         <span className="mt-0.5 block truncate text-[13px] text-[#4a5468]">
           {job.serviceName}
-          {job.bay ? ` · ${job.bay}` : ''}
+          {job.carModel ? ` · ${job.carModel}` : ''}
         </span>
         <span className="mt-1.5 block">
           <MessageStateChip state={job.messageState} />
