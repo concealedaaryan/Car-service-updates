@@ -140,8 +140,9 @@ Whichever you pick, the steps are the same:
 1. **New project → Deploy from GitHub repo** (the repo is `concealedaaryan/Car-service-updates`).
 2. **Add a Railway Volume** to the service: service → *Volumes* → Add volume, mount path `/data`.
    Without it the database and the photos are wiped on every redeploy.
-3. **Variables**: `DATA_DIR=/data`, `CORS_ORIGIN=https://your-app.vercel.app`,
-   `PUBLIC_URL=https://<your-railway-domain>`, `TZ=Asia/Kolkata`, `WHATSAPP_MODE=simulator`.
+   3. **Variables**: `DATA_DIR=/data`, `CORS_ORIGIN=https://car-service-updates.vercel.app`,
+      `PUBLIC_URL=https://car-service-updates-production.up.railway.app`, `TZ=Asia/Kolkata`,
+      `WHATSAPP_MODE=simulator`.
 4. **Generate a domain** — HTTPS is automatic — and put that address in the web app's
    `VITE_API_BASE`.
 
@@ -155,9 +156,10 @@ call:
 
 - **Vercel project settings** — Root Directory `web`, Build Command `npm run build`,
   Output Directory `dist`, Framework preset "Vite".
-- **Vercel environment variable** — `VITE_API_BASE=https://api.studio.example.com`
-  (no trailing slash). Vite reads `VITE_*` variables when it builds, so set it and redeploy.
-- **API host** — `CORS_ORIGIN=https://your-app.vercel.app` and `PUBLIC_URL=https://api.studio.example.com`.
+- **Vercel environment variable** — `VITE_API_BASE=https://car-service-updates-production.up.railway.app`
+  (no trailing slash, Production scope). Vite reads `VITE_*` variables when it builds, so set it
+  and redeploy.
+- **API host** — `CORS_ORIGIN=https://car-service-updates.vercel.app` and `PUBLIC_URL=https://car-service-updates-production.up.railway.app`.
 
 With that set, the web app calls the API across origins and the job photos load from the API's
 address too. One trade-off: the service worker's offline photo cache only covers photos on the
