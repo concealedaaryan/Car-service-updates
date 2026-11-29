@@ -25,6 +25,7 @@ import {
   DownloadSimple as PhDownloadSimple,
   GearSix as PhGearSix,
   House as PhHouse,
+  Images as PhImages,
   Info as PhInfo,
   Key as PhKey,
   MagnifyingGlass as PhMagnifyingGlass,
@@ -105,6 +106,7 @@ export const Download = icon(PhDownloadSimple);
 export const Delete = icon(PhBackspace);
 export const ExternalLink = icon(PhArrowSquareOut);
 export const Home = icon(PhHouse);
+export const Images = icon(PhImages);
 export const Inbox = icon(PhTray);
 export const Info = icon(PhInfo);
 export const KeyRound = icon(PhKey);

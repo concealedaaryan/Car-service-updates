@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   CloudOff,
+  Images,
   MapPin,
   Plus,
   RefreshCw,
@@ -106,6 +107,7 @@ export default function NewJob() {
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
 
   const [sheets, setSheets] = useState<SheetRow[]>([]);
 
@@ -194,6 +196,7 @@ export default function NewJob() {
     } finally {
       setPhotoBusy(false);
       if (fileRef.current) fileRef.current.value = '';
+      if (galleryRef.current) galleryRef.current.value = '';
     }
   };
 
@@ -1015,6 +1018,16 @@ export default function NewJob() {
             className="sr-only"
             onChange={(event) => void onPickPhoto(event.target.files?.[0])}
           />
+          {/* No capture attribute: this one opens the gallery instead of the camera. */}
+          <input
+            ref={galleryRef}
+            id="photo-gallery-input"
+            data-testid="photo-gallery-input"
+            type="file"
+            accept="image/*"
+            className="sr-only"
+            onChange={(event) => void onPickPhoto(event.target.files?.[0])}
+          />
 
           {photo ? (
             <div className="panel overflow-hidden">
@@ -1028,29 +1041,48 @@ export default function NewJob() {
                 <span className="font-mono text-[11px] font-semibold text-[#4a5468]">
                   {formatBytes(dataUrlBytes(photo))}
                 </span>
-                <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
-                  <RefreshCw size={13} /> Retake
-                </Button>
+                <span className="flex shrink-0 gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => galleryRef.current?.click()}>
+                    <Images size={13} /> Gallery
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => fileRef.current?.click()}>
+                    <RefreshCw size={13} /> Retake
+                  </Button>
+                </span>
               </div>
             </div>
           ) : (
-            <button
-              type="button"
-              data-testid="photo-picker"
-              onClick={() => fileRef.current?.click()}
-              disabled={photoBusy}
-              className="panel w-full px-4 py-10 transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.985]"
-            >
+            <div className="panel px-4 py-8">
               <span className="flex flex-col items-center gap-3">
                 <span className="grid h-14 w-14 place-items-center rounded-full bg-[var(--hue)] text-white shadow-[0_18px_30px_-22px_rgba(11,18,32,0.8)]">
                   {photoBusy ? <Spinner size={22} className="text-white" /> : <Camera size={24} />}
                 </span>
                 <span className="text-[15px] font-extrabold tracking-[-0.01em] text-[#0b1220]">
-                  {photoBusy ? 'Processing photo…' : 'Take the photo'}
+                  {photoBusy ? 'Processing photo…' : 'Add the photo'}
                 </span>
                 <span className="text-[12px] text-[#4a5468]">This photo goes to the customer on WhatsApp</span>
+                <span className="mt-1 grid w-full grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="photo-picker"
+                    onClick={() => fileRef.current?.click()}
+                    disabled={photoBusy}
+                    className="hit flex items-center justify-center gap-2 rounded-[0.9rem] bg-[#0b1220] px-3 py-2.5 text-[14px] font-bold text-white transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.97] disabled:opacity-40"
+                  >
+                    <Camera size={17} /> Take photo
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="photo-gallery-picker"
+                    onClick={() => galleryRef.current?.click()}
+                    disabled={photoBusy}
+                    className="hit flex items-center justify-center gap-2 rounded-[0.9rem] bg-white px-3 py-2.5 text-[14px] font-bold text-[#0b1220] shadow-[0_1px_2px_rgba(11,18,32,0.05),0_14px_28px_-22px_rgba(11,18,32,0.4)] transition duration-300 [transition-timing-function:var(--ease-spring)] active:scale-[0.97] disabled:opacity-40"
+                  >
+                    <Images size={17} /> Gallery
+                  </button>
+                </span>
               </span>
-            </button>
+            </div>
           )}
         </section>
       ) : customer && photo === null ? (
