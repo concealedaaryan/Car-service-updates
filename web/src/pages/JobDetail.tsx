@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Car, ChevronLeft, MessageCircle, Pencil, RefreshCw, Trash2, TriangleAlert } from '../components/icons';
+import { Car, ChevronLeft, MessageCircle, Pencil, Plus, RefreshCw, Trash2, TriangleAlert } from '../components/icons';
 import CustomerSheet from '../components/CustomerSheet';
 import WhatsappBubble from '../components/WhatsappBubble';
 import { MessageStateChip } from '../components/JobCard';
@@ -33,6 +33,7 @@ export default function JobDetail() {
   const [retrying, setRetrying] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
 
   // The car's own month counters, and the sibling cars sharing its flat.
   const [month] = useState(() => currentMonth());
@@ -62,34 +63,16 @@ export default function JobDetail() {
   // Flat first, car under it: once the customer is known, pull this car's
   // month counters and every sibling car parked in the same flat, each with
   // its own counters. Counts never block the page — a failure hides the zone.
-  useEffect(() => {
-    if (!customer || customer.id <= 0) {
-      setSheet(null);
-      setSiblings([]);
-      setSibCounts({});
-      return;
-    }
-    let cancelled = false;
-    setCountsLoading(true);
-    const customerId = customer.id;
-    const bay = customer.bay?.trim() ?? '';
-    api
-      .counts(customerId, month)
-      .then((found) => {
-        if (!cancelled) setSheet(found);
-      })
-      .catch(() => {
-        if (!cancelled) setSheet(null);
-      });
-    (async () => {
+  const loadSiblings = useCallback(
+    async (bayValue: string, excludeId: number, signal: { cancelled: boolean }) => {
       try {
-        if (!bay) {
-          if (!cancelled) setSiblings([]);
+        if (!bayValue) {
+          if (!signal.cancelled) setSiblings([]);
           return;
         }
-        const found = await api.customersByBay(bay);
-        const others = found.customers.filter((c) => c.id !== customerId);
-        if (!cancelled) setSiblings(others);
+        const found = await api.customersByBay(bayValue);
+        const others = found.customers.filter((c) => c.id !== excludeId);
+        if (!signal.cancelled) setSiblings(others);
         const entries = await Promise.all(
           others.map(async (sib) => {
             try {
@@ -100,23 +83,45 @@ export default function JobDetail() {
             }
           }),
         );
-        if (cancelled) return;
+        if (signal.cancelled) return;
         const map: Record<number, Record<string, number>> = {};
         for (const entry of entries) {
           if (entry) map[entry[0]] = entry[1];
         }
         setSibCounts(map);
       } catch {
-        if (!cancelled) setSiblings([]);
+        if (!signal.cancelled) setSiblings([]);
       } finally {
-        if (!cancelled) setCountsLoading(false);
+        if (!signal.cancelled) setCountsLoading(false);
       }
-    })();
+    },
+    [month],
+  );
+
+  useEffect(() => {
+    if (!customer || customer.id <= 0) {
+      setSheet(null);
+      setSiblings([]);
+      setSibCounts({});
+      return;
+    }
+    const signal = { cancelled: false };
+    setCountsLoading(true);
+    const customerId = customer.id;
+    const bay = customer.bay?.trim() ?? '';
+    api
+      .counts(customerId, month)
+      .then((found) => {
+        if (!signal.cancelled) setSheet(found);
+      })
+      .catch(() => {
+        if (!signal.cancelled) setSheet(null);
+      });
+    void loadSiblings(bay, customerId, signal);
     return () => {
-      cancelled = true;
+      signal.cancelled = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customer?.id, customer?.bay, month]);
+  }, [customer?.id, customer?.bay, month, loadSiblings]);
 
   const latest = messages.find((message) => message.direction === 'out') ?? null;
   const failed = latest?.state === 'failed';
@@ -195,12 +200,21 @@ export default function JobDetail() {
           </div>
 
           <div className="panel px-4 py-4">
-            <p className="eyebrow" data-hue="blue">
-              Flat number
-            </p>
-            <h1 className="mt-1 font-mono text-[28px] font-extrabold leading-[1.05] tracking-[-0.02em] text-[#0b1220]">
-              {flat || 'No flat yet'}
-            </h1>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="eyebrow" data-hue="blue">
+                  Flat number
+                </p>
+                <h1 className="mt-1 font-mono text-[28px] font-extrabold leading-[1.05] tracking-[-0.02em] text-[#0b1220]">
+                  {flat || 'No flat yet'}
+                </h1>
+              </div>
+              {flat ? (
+                <button type="button" onClick={() => setAddOpen(true)} className="btn btn-hue btn-sm shrink-0">
+                  <Plus size={14} /> Add car
+                </button>
+              ) : null}
+            </div>
             <p className="mt-1 text-[13px] text-[#4a5468]">
               {siblings.length + 1} car{siblings.length === 0 ? '' : 's'} on file
               {customer.name ? ` · ${customer.name}` : ''}
@@ -405,6 +419,20 @@ export default function JobDetail() {
         onSaved={(saved) => {
           setCustomer(saved);
           setSheetOpen(false);
+        }}
+      />
+
+      {/* A new car for this same flat — the job stays on its own car. */}
+      <CustomerSheet
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        presetBay={flat || null}
+        onSaved={() => {
+          setAddOpen(false);
+          if (customer.id > 0 && flat) {
+            setCountsLoading(true);
+            void loadSiblings(flat, customer.id, { cancelled: false });
+          }
         }}
       />
 

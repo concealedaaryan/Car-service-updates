@@ -57,15 +57,12 @@ function SignedIn() {
     );
   }
 
-  // Floor staff get two screens — the update they are sending and the count
-  // sheet for the car in hand. Nothing else.
+  // Floor staff get one screen — the update they are sending. Nothing else.
   if (user?.role === 'worker') {
     return (
       <Routes>
         <Route element={<Layout />}>
           <Route path="/" element={<NewJob />} />
-          <Route path="/counts" element={<Counts />} />
-          <Route path="/messages" element={<Messages />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

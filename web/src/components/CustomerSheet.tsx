@@ -10,6 +10,8 @@ interface Props {
   onClose: () => void;
   customer?: Customer | null;
   defaultDialCode?: string;
+  /** When adding a car from a flat's page, the flat is already filled in. */
+  presetBay?: string | null;
   onSaved?: (customer: Customer) => void;
 }
 
@@ -19,7 +21,7 @@ interface Props {
  * then shows the plate instead of a blank). The package is picked by
  * number — 1 to 4, the studio's four packages.
  */
-export default function CustomerSheet({ open, onClose, customer, defaultDialCode = '91', onSaved }: Props) {
+export default function CustomerSheet({ open, onClose, customer, defaultDialCode = '91', presetBay, onSaved }: Props) {
   const { toast } = useToast();
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -38,11 +40,11 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
     setPhone(customer?.phone ?? (defaultDialCode ? `+${defaultDialCode} ` : ''));
     setCarNumber(customer?.carNumber ?? '');
     setCarModel(customer?.carModel ?? '');
-    setBay(customer?.bay ?? '');
+    setBay(customer?.bay ?? presetBay ?? '');
     setOptIn(customer ? customer.whatsappOptIn === 1 : true);
     setNotes(customer?.notes ?? '');
     setPackageId(customer?.packageId ?? (customer?.packageName ? '' : ''));
-  }, [open, customer, defaultDialCode]);
+  }, [open, customer, defaultDialCode, presetBay]);
 
   // The four packages load once; the owner picks by number.
   useEffect(() => {

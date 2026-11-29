@@ -91,48 +91,24 @@ export default function Layout() {
                   {mode === 'live' ? 'Live' : 'Simulator'}
                 </NavLink>
               )}
-              {/* The floor gets one extra screen: the package count sheet. */}
+              {/* The floor lives on one screen — the Home chip only resets it. */}
               {isWorker ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      pressFeedback();
-                      // Back to the landing screen — and if a half-started
-                      // update is sitting there, clear it on arrival.
-                      navigate('/');
-                      window.dispatchEvent(new Event('dsu:home'));
-                    }}
-                    className="chip"
-                    data-hue="blue"
-                    data-testid="worker-home-link"
-                  >
-                    <Home size={13} />
-                    Home
-                  </button>
-                  <NavLink
-                    to="/counts"
-                    className={({ isActive }) =>
-                      `chip${isActive ? ' bg-[var(--hue-tint)] text-[var(--hue)] font-bold' : ''}`
-                    }
-                    data-hue="teal"
-                    data-testid="worker-counts-link"
-                  >
-                    <ChartBar size={13} />
-                    Counts
-                  </NavLink>
-                  <NavLink
-                    to="/messages"
-                    className={({ isActive }) =>
-                      `chip${isActive ? ' bg-[var(--hue-tint)] text-[var(--hue)] font-bold' : ''}`
-                    }
-                    data-hue="blue"
-                    data-testid="worker-messages-link"
-                  >
-                    <MessageCircle size={13} />
-                    Messages
-                  </NavLink>
-                </>
+                <button
+                  type="button"
+                  onClick={() => {
+                    pressFeedback();
+                    // Back to the landing screen — and if a half-started
+                    // update is sitting there, clear it on arrival.
+                    navigate('/');
+                    window.dispatchEvent(new Event('dsu:home'));
+                  }}
+                  className="chip"
+                  data-hue="blue"
+                  data-testid="worker-home-link"
+                >
+                  <Home size={13} />
+                  Home
+                </button>
               ) : null}
               <button
                 type="button"
