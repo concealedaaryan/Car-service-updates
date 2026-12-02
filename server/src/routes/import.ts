@@ -180,6 +180,7 @@ interface ColumnMap {
   pkg: number;
   time: number;
   notes: number;
+  carModel: number;
   svc: number;
 }
 
@@ -210,6 +211,9 @@ function mapColumns(header: string[]): ColumnMap {
     pkg: find('package'),
     time: find('time', 'slot'),
     notes: find('note', 'remark', 'model', 'mode'),
+    // The book writes the car's model in a column of its own — it belongs on
+    // the car, not in the notes.
+    carModel: find('car mode', 'car model'),
     svc: find('service done', 'service'),
   };
 }
@@ -245,7 +249,7 @@ function applyMerges(grid: string[][], merges: MergeRange[], plateCol: number): 
 function platePartner(header: string[], cols: ColumnMap, carHeaderText: string): number {
   const next = cols.car + 1;
   const mapped = new Set<number>();
-  for (const key of ['bay', 'name', 'phone', 'pkg', 'time', 'notes', 'svc'] as const) {
+  for (const key of ['bay', 'name', 'phone', 'pkg', 'time', 'notes', 'carModel', 'svc'] as const) {
     const idx = cols[key];
     if (idx !== next) mapped.add(idx);
   }
@@ -337,6 +341,7 @@ interface CarBlock {
   pkg: string;
   time: string;
   notes: string;
+  carModel: string;
   labels: string[];
 }
 
@@ -589,6 +594,7 @@ router.post('/customers', async (req, res, next) => {
         pkg: take(cols.pkg, 'pkg'),
         time: take(cols.time, 'time'),
         notes: val(cols.notes),
+        carModel: val(cols.carModel),
         labels: [],
       };
       const label = cols.svc >= 0 ? val(cols.svc) : '';
@@ -655,6 +661,7 @@ router.post('/customers', async (req, res, next) => {
 
       const pkgInfo = pkg !== null ? packageFor(pkg) : null;
       const packageName = pkgInfo ? pkgInfo.name : null;
+      const carModel = block.carModel.trim() || null;
 
       const existingCar = db
         .prepare(`SELECT id FROM customers WHERE UPPER(car_number) = ?`)
@@ -668,9 +675,10 @@ router.post('/customers', async (req, res, next) => {
           `UPDATE customers SET
              bay = COALESCE(?, bay),
              notes = CASE WHEN ? THEN ? ELSE notes END,
+             car_model = COALESCE(?, car_model),
              updated_at = datetime('now')
            WHERE id = ?`,
-        ).run(block.bay || null, notes, notes, existingCar.id);
+        ).run(block.bay || null, notes, notes, carModel, existingCar.id);
         if (pkgInfo) {
           db.prepare(`UPDATE customers SET package_id = ?, package_name = ?, package_cleans = ? WHERE id = ?`)
             .run(pkgInfo.id, pkgInfo.name, pkgInfo.cleans, existingCar.id);
@@ -695,6 +703,10 @@ router.post('/customers', async (req, res, next) => {
           sets.push('package_id = ?', 'package_name = ?', 'package_cleans = ?');
           params.push(pkgInfo.id, pkgInfo.name, pkgInfo.cleans);
         }
+        if (carModel) {
+          sets.push('car_model = ?');
+          params.push(carModel);
+        }
         params.push(customerId);
         db.prepare(`UPDATE customers SET ${sets.join(', ')}, updated_at = datetime('now') WHERE id = ?`).run(...params);
         rowsUpdated++;
@@ -708,10 +720,10 @@ router.post('/customers', async (req, res, next) => {
       }
       const info = db
         .prepare(
-          `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes, package_name, package_cleans, package_id)
-           VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+          `INSERT INTO customers (name, phone, car_number, car_model, bay, whatsapp_opt_in, notes, package_name, package_cleans, package_id)
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
         )
-        .run(block.name, phone, carNumber, block.bay || null, notes, packageName, pkgInfo ? pkgInfo.cleans : null, pkgInfo ? pkgInfo.id : null);
+        .run(block.name, phone, carNumber, carModel, block.bay || null, notes, packageName, pkgInfo ? pkgInfo.cleans : null, pkgInfo ? pkgInfo.id : null);
       carsCreated++;
       void info;
       void carExisted;

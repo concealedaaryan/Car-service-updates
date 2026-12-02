@@ -117,24 +117,26 @@ function monthlySheet(month: string, days: number, blocks: ReturnType<typeof led
   );
 
   for (const block of blocks) {
-    const blockRows: number[] = [];
+    const flatRows: number[] = [];
     for (const car of block.cars) {
+      const carRows: number[] = [];
       car.rows.forEach((row, rowIdx) => {
         const r = rows.length + 1;
-        blockRows.push(r);
+        carRows.push(r);
+        flatRows.push(r);
         const cells: (Cell | null)[] = [
-          rowIdx === 0 ? { v: block.name, s: 8 } : null,
+          rowIdx === 0 ? { v: car.name ?? '', s: 8 } : null,
           rowIdx === 0 ? { v: block.bay ?? '', s: 8 } : null,
         ];
         if (rowIdx === 0) {
           const [regOne, regTwo] = splitPlate(car.carNumber);
           cells.push({ v: regOne, s: 8 }, regTwo ? { v: regTwo, s: 8 } : null);
-          cells.push({ v: block.phone ? block.phone.replace(/\+/g, '') : '', s: 8 });
-          cells.push({ v: car.notes ?? '', s: 8 });
+          cells.push({ v: car.phone ? car.phone.replace(/\+/g, '') : '', s: 8 });
+          cells.push({ v: car.carModel ?? '', s: 8 });
         } else {
           cells.push(null, null, null, null);
         }
-        cells.push({ v: labelOf(row), s: 9 });
+        cells.push({ v: row.label, s: 9 });
         for (let d = 1; d <= days; d++) {
           const n = row.counts[String(d)] ?? 0;
           cells.push(n ? { v: n, s: 9 } : { s: 9 });
@@ -143,11 +145,15 @@ function monthlySheet(month: string, days: number, blocks: ReturnType<typeof led
         cells.push(row.left === null || row.left === undefined || row.limit === null ? { s: 9 } : { v: row.left, s: 9 });
         rows.push({ cells });
       });
+      // the name belongs to this car
+      const carFirst = carRows[0];
+      const carLast = carRows[carRows.length - 1] ?? carFirst;
+      merges.push(`A${carFirst}:A${carLast}`);
     }
-    // the client's tiled name and flat number spill over all of their rows
-    const first = blockRows[0];
-    const last = blockRows[blockRows.length - 1] ?? first;
-    merges.push(`A${first}:A${last}`, `B${first}:B${last}`);
+    // the flat number spills over every row of the flat
+    const flatFirst = flatRows[0];
+    const flatLast = flatRows[flatRows.length - 1] ?? flatFirst;
+    merges.push(`B${flatFirst}:B${flatLast}`);
     rows.push({ h: 6, cells: [] }); // spacer row between blocks
   }
 
@@ -159,14 +165,6 @@ function splitPlate(carNumber: string): [string, string] {
   const parts = carNumber.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) return [parts[0], parts.slice(1).join('')];
   return [carNumber.trim(), ''];
-}
-
-/** The book's shorthand: WWW for the waterless wash, plain words otherwise. */
-function labelOf(row: { name: string; code: string | null }): string {
-  if (row.code === 'waterless') return 'WWW';
-  if (row.code === 'interior') return 'Interior';
-  if (row.code === 'foam') return 'Foam wash';
-  return row.name;
 }
 
 function indexToCell(n: number): string {
@@ -329,7 +327,7 @@ router.get('/ledger.xlsx', async (req, res, next) => {
 /** Flat CSV of the same ledger for Google Sheets IMPORTDATA. */
 router.get('/ledger.csv', (req, res) => {
   const data = ledgerForMonth(String(req.query.month ?? ''));
-  const header = ['Parking/Flat', 'Customer', 'Phone', 'Car Number', 'Service', 'Limit/mo'];
+  const header = ['Client Name', 'Flat Number', 'Registration Number', 'Phone Number', 'Car Model', 'Service Done', 'Limit/mo'];
   for (let d = 1; d <= data.days; d++) header.push(String(d));
   header.push('Total', 'Left');
   const rows: (string | number | null)[][] = [];
@@ -337,11 +335,12 @@ router.get('/ledger.csv', (req, res) => {
     for (const car of block.cars) {
       for (const row of car.rows) {
         const line: (string | number | null)[] = [
+          car.name ?? '',
           block.bay ?? '',
-          block.name,
-          block.phone ?? '',
           car.carNumber,
-          row.name,
+          car.phone ?? '',
+          car.carModel ?? '',
+          row.label,
           row.limit ?? '',
         ];
         for (let d = 1; d <= data.days; d++) line.push(row.counts[String(d)] ?? '');

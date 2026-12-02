@@ -35,6 +35,11 @@ if (import.meta.env.DEV) {
       'customer-bay',
       'customer-phone',
       'customer-save',
+      // the job's car card — edit the car, or add another plate to its flat
+      'add-car-number-plate',
+      // the wash counts — the whole book, or one car
+      'counts-view-book',
+      'counts-view-car',
     ],
     signals: [], // names you pass to reticle.signal()
     stores: [], // no state library in this app (React state + the REST API)

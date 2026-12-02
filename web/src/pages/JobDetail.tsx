@@ -34,6 +34,7 @@ export default function JobDetail() {
   const [deleting, setDeleting] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [addPlateOpen, setAddPlateOpen] = useState(false);
 
   // The car's own month counters, and the sibling cars sharing its flat.
   const [month] = useState(() => currentMonth());
@@ -232,9 +233,21 @@ export default function JobDetail() {
               <span className="zone-index" aria-hidden />
               <h2 className="zone-title truncate">{carPlate(job.carNumber)}</h2>
             </div>
-            <button type="button" onClick={() => setSheetOpen(true)} className="btn btn-hue btn-sm shrink-0">
-              <Pencil size={14} /> Edit car
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button type="button" onClick={() => setSheetOpen(true)} className="btn btn-hue btn-sm">
+                <Pencil size={14} /> Edit car
+              </button>
+              {flat ? (
+                <button
+                  type="button"
+                  onClick={() => setAddPlateOpen(true)}
+                  className="btn btn-secondary btn-sm"
+                  data-testid="add-car-number-plate"
+                >
+                  <Plus size={14} /> Add car number plate
+                </button>
+              ) : null}
+            </div>
           </div>
 
           <div className="panel hairline">
@@ -429,6 +442,21 @@ export default function JobDetail() {
         presetBay={flat || null}
         onSaved={() => {
           setAddOpen(false);
+          if (customer.id > 0 && flat) {
+            setCountsLoading(true);
+            void loadSiblings(flat, customer.id, { cancelled: false });
+          }
+        }}
+      />
+
+      {/* Another number plate in the same flat — the phone comes with it. */}
+      <CustomerSheet
+        open={addPlateOpen}
+        onClose={() => setAddPlateOpen(false)}
+        presetBay={flat || null}
+        presetPhone={customer.phone || null}
+        onSaved={() => {
+          setAddPlateOpen(false);
           if (customer.id > 0 && flat) {
             setCountsLoading(true);
             void loadSiblings(flat, customer.id, { cancelled: false });

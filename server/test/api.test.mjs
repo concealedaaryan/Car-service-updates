@@ -123,6 +123,30 @@ test('the app stays locked until someone signs in', async () => {
   assert.ok(right.data.token.length >= 32);
 });
 
+test('the sign-in box takes the number or the name — whichever is typed', async () => {
+  // The form sends whatever was typed in the username field, so a ten-digit
+  // number has to be read as the account's phone.
+  const byNumber = await call('POST', '/api/auth/login', { username: '9876510001', pin: '1234' }, { token: null });
+  assert.equal(byNumber.status, 200, 'the number signs in');
+  assert.equal(byNumber.data.user.role, 'admin');
+
+  const byName = await call('POST', '/api/auth/login', { username: 'owner', pin: '1234' }, { token: null });
+  assert.equal(byName.status, 200, 'the name signs in');
+  assert.equal(byName.data.user.id, byNumber.data.user.id, 'both are the same account');
+
+  // The workers too.
+  const ravi = await call('POST', '/api/auth/login', { username: 'ravi', pin: '1111' }, { token: null });
+  assert.equal(ravi.status, 200);
+  assert.equal(ravi.data.user.role, 'worker');
+  const suresh = await call('POST', '/api/auth/login', { username: '9876510003', pin: '2222' }, { token: null });
+  assert.equal(suresh.status, 200);
+  assert.equal(suresh.data.user.role, 'worker');
+
+  // A name nobody owns is still refused, and still counts towards the lockout.
+  const nobody = await call('POST', '/api/auth/login', { username: 'ghost@photo', pin: '1234' }, { token: null });
+  assert.equal(nobody.status, 401);
+});
+
 test('a worker can send an update but cannot open the owner screens', async () => {
   const workerToken = (
     await call('POST', '/api/auth/login', { phone: '9876510002', pin: '1111' }, { token: null })
@@ -713,11 +737,12 @@ test('the ledger fills itself from the visits', async () => {
   const { status, data } = await call('GET', '/api/ledger');
   assert.equal(status, 200);
   assert.ok(data.days >= 28 && data.days <= 31, 'month length is real');
-  const block = data.blocks.find((b) => b.name === 'Batch Tester');
-  assert.ok(block, 'the customer from the batch test is grouped');
-  assert.equal(block.package.label, 'Package 3');
+  const block = data.blocks.find((b) => b.bay === 'Bay 2');
+  assert.ok(block, 'the flat is a block of its own');
   const car = block.cars.find((c) => c.carNumber === 'HR26BT9001');
-  assert.ok(car, 'the car is under its customer');
+  assert.ok(car, 'the car is under its flat');
+  assert.equal(car.name, 'Batch Tester', 'the plate carries its own owner');
+  assert.equal(car.package.label, 'Package 3');
   const interiorRow = car.rows.find((r) => r.code === 'interior');
   assert.equal(interiorRow.total, 2, 'batch + single visit both counted');
   assert.equal(interiorRow.left, 2, '4 per month minus 2 used');
@@ -725,7 +750,77 @@ test('the ledger fills itself from the visits', async () => {
   const customRow = car.rows.find((r) => r.name === 'Headlight polish');
   assert.ok(customRow, 'custom labels become their own ledger row');
   assert.equal(customRow.total, 1);
-  assert.equal(block.total, 4);
+
+  const flatTotal = block.cars.reduce(
+    (sum, c) => sum + c.rows.reduce((inner, r) => inner + r.total, 0),
+    0,
+  );
+  assert.equal(block.total, flatTotal, "the flat's total is the work of its cars");
+});
+
+test('every plate in the book has its three service rows, done or not', async () => {
+  const { status, data } = await call('GET', '/api/ledger');
+  assert.equal(status, 200);
+  assert.ok(data.blocks.length > 0, 'the book has flats in it');
+
+  for (const block of data.blocks) {
+    for (const car of block.cars) {
+      const base = car.rows.filter((r) => r.code);
+      assert.deepEqual(
+        base.map((r) => r.code),
+        ['waterless', 'foam', 'interior'],
+        `every plate of flat ${block.bay ?? '—'} carries its three rows`,
+      );
+      assert.deepEqual(
+        base.map((r) => r.label),
+        ['WWW', 'Foam wash', 'Interior'],
+        'the rows are written the way the book writes them',
+      );
+    }
+  }
+});
+
+test('a second number plate joins the flat, with its own three rows in the book', async () => {
+  const first = await call('POST', '/api/customers', {
+    name: 'Flat Owner',
+    phone: '+919000555111',
+    carNumber: 'KA01ZZ0001',
+    carModel: 'Swift VXi',
+    bay: 'C900',
+  });
+  assert.equal(first.status, 201);
+
+  // The same flat gets another plate — the phone comes with it.
+  const second = await call('POST', '/api/customers', {
+    phone: '+919000555111',
+    carNumber: 'KA01ZZ0002',
+    bay: 'C900',
+  });
+  assert.equal(second.status, 201);
+  assert.equal(second.data.customer.bay, 'C900', 'the plate sits in the flat');
+  assert.equal(second.data.customer.phone, '+919000555111');
+
+  const ledger = (await call('GET', '/api/ledger')).data;
+  const block = ledger.blocks.find((b) => b.bay === 'C900');
+  assert.ok(block, 'the flat is one block');
+  assert.equal(block.cars.length, 2, 'both plates sit in the flat');
+
+  for (const car of block.cars) {
+    const base = car.rows.filter((r) => r.code);
+    assert.deepEqual(base.map((r) => r.code), ['waterless', 'foam', 'interior']);
+    assert.ok(
+      base.every((r) => r.total === 0),
+      'a plate nobody washed yet still shows its three rows',
+    );
+  }
+
+  const plate = block.cars.find((c) => c.carNumber === 'KA01ZZ0002');
+  assert.ok(plate, 'the new plate is in the book');
+  assert.equal(plate.phone, '+919000555111', 'the plate carries its own phone');
+  assert.equal(plate.carModel, null, 'the model is left empty until it is typed');
+
+  await call('DELETE', `/api/customers/${first.data.customer.id}`);
+  await call('DELETE', `/api/customers/${second.data.customer.id}`);
 });
 
 test('the export token opens the CSV/Excel for scripts without a session', async () => {

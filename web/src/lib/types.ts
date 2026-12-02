@@ -160,6 +160,8 @@ export interface CreateJobResult {
 
 export interface LedgerRow {
   name: string;
+  /** The book's shorthand — WWW, Foam wash, Interior. */
+  label: string;
   code: string | null;
   counts: Record<string, number>;
   total: number;
@@ -170,16 +172,20 @@ export interface LedgerRow {
 export interface LedgerCar {
   id: number;
   carNumber: string;
+  /** The owner of this plate. */
+  name: string | null;
+  phone: string | null;
+  carModel: string | null;
   notes: string | null;
+  package: { id: number; label: string; name: string; description: string | null } | null;
   rows: LedgerRow[];
 }
 
+/** One flat — every car parked in it. */
 export interface LedgerBlock {
   key: string;
-  name: string;
-  phone: string | null;
+  /** The flat number; null when the car has no flat on file. */
   bay: string | null;
-  package: { id: number; label: string; name: string; description: string | null } | null;
   cars: LedgerCar[];
   total: number;
 }

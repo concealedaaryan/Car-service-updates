@@ -6,6 +6,8 @@ const router = Router();
 
 interface LedgerRow {
   name: string;
+  /** The book's shorthand — WWW, Foam wash, Interior. */
+  label: string;
   code: string | null;
   /** counts keyed by day number */
   counts: Record<string, number>;
@@ -17,18 +19,20 @@ interface LedgerRow {
 interface LedgerCar {
   id: number;
   carNumber: string;
+  name: string | null;
+  phone: string | null;
+  carModel: string | null;
   notes: string | null;
+  package: { id: number; label: string; name: string; description: string | null } | null;
   rows: LedgerRow[];
 }
 
+/** One flat — every car parked in it, under it. */
 interface LedgerBlock {
   key: string;
-  name: string;
-  phone: string | null;
   bay: string | null;
-  package: { id: number; label: string; name: string; description: string | null } | null;
   cars: LedgerCar[];
-  /** The customer's own grand total for the month. */
+  /** Everything done in this flat this month. */
   total: number;
 }
 
@@ -40,10 +44,28 @@ const BASE_ROWS: Record<string, string> = {
   interior: 'Interior Cleaning',
 };
 
+/**
+ * The book's shorthand for a counted service — what the log book writes. The
+ * screen and the Excel both use this, so the two can never drift apart.
+ */
+export function bookLabel(code: string | null, name: string): string {
+  if (code === 'waterless') return 'WWW';
+  if (code === 'interior') return 'Interior';
+  if (code === 'foam') return 'Foam wash';
+  return name;
+}
+
 export interface LedgerData {
   month: string;
   days: number;
   blocks: LedgerBlock[];
+}
+
+/** Flats read in the order a person says them: C132 before C381, not C1321. */
+function byFlat(a: LedgerBlock, b: LedgerBlock): number {
+  if (!a.bay) return 1;
+  if (!b.bay) return -1;
+  return a.bay.localeCompare(b.bay, undefined, { numeric: true });
 }
 
 /** The whole month's ledger, shared by the page and the Excel/CSV exports. */
@@ -66,14 +88,15 @@ export function ledgerForMonth(monthParam?: string): LedgerData {
         CASE WHEN bay IS NULL OR bay = '' THEN 1 ELSE 0 END, bay COLLATE NOCASE, car_number COLLATE NOCASE`,
     )
     .all() as {
-      id: number;
-      name: string | null;
-      phone: string;
-      carNumber: string;
-      bay: string | null;
-      notes: string | null;
-      packageId: number | null;
-    }[];
+    id: number;
+    name: string | null;
+    phone: string;
+    carNumber: string;
+    carModel: string | null;
+    bay: string | null;
+    notes: string | null;
+    packageId: number | null;
+  }[];
 
   const pkgRows = db
     .prepare(
@@ -91,36 +114,39 @@ export function ledgerForMonth(monthParam?: string): LedgerData {
   const blocks = new Map<string, LedgerBlock>();
   const byCar = new Map<number, CarFill>();
 
+  // Flat first: one block per flat, and every car of that flat inside it.
   for (const c of customers) {
-    const key = `${(c.phone || '').replace(/\D/g, '').slice(-10)}|${(c.name ?? '').trim().toLowerCase()}`;
-    let block = blocks.get(key);
+    const bay = (c.bay ?? '').trim();
+    let block = blocks.get(bay);
     if (!block) {
-      const pkg = pkgById.get(Number(c.packageId)) ?? null;
-      block = {
-        key,
-        name: c.name ?? '(no name)',
-        phone: c.phone,
-        bay: c.bay,
-        package: pkg ? { id: pkg.id, label: pkg.label, name: pkg.name, description: pkg.description } : null,
-        cars: [],
-        total: 0,
-      };
-      blocks.set(key, block);
+      block = { key: bay, bay: bay || null, cars: [], total: 0 };
+      blocks.set(bay, block);
     }
     const pkg = pkgById.get(Number(c.packageId)) ?? null;
     const limits: Record<string, number | null> = pkg
       ? { waterless: pkg.waterless, interior: pkg.interior, foam: pkg.foam }
       : { waterless: null, interior: null, foam: null };
     const byKey = new Map<string, LedgerRow>();
-    const car: LedgerCar = { id: c.id, carNumber: c.carNumber, notes: c.notes, rows: [] };
+    const car: LedgerCar = {
+      id: c.id,
+      carNumber: c.carNumber,
+      name: c.name,
+      phone: c.phone,
+      carModel: c.carModel,
+      notes: c.notes,
+      package: pkg ? { id: pkg.id, label: pkg.label, name: pkg.name, description: pkg.description } : null,
+      rows: [],
+    };
+    // Every plate gets its three rows — waterless, foam, interior — whether or
+    // not the service was ever done on it. The book always shows all three.
     for (const code of CODES) {
       const limit = limits[code] ?? null;
-      const row: LedgerRow = { name: BASE_ROWS[code] ?? code, code, counts: {}, total: 0, limit, left: null };
+      const name = BASE_ROWS[code] ?? code;
+      const row: LedgerRow = { name, label: bookLabel(code, name), code, counts: {}, total: 0, limit, left: null };
       byKey.set(code, row);
       car.rows.push(row);
     }
     block.cars.push(car);
-    blocks.set(key, block);
     byCar.set(c.id, { car, byKey, block });
   }
 
@@ -141,7 +167,15 @@ export function ledgerForMonth(monthParam?: string): LedgerData {
     if (!key && u.customLabel) {
       key = `custom:${u.customLabel}`;
       if (!fill.byKey.has(key)) {
-        const row: LedgerRow = { name: u.customLabel, code: null, counts: {}, total: 0, limit: null, left: null };
+        const row: LedgerRow = {
+          name: u.customLabel,
+          label: u.customLabel,
+          code: null,
+          counts: {},
+          total: 0,
+          limit: null,
+          left: null,
+        };
         fill.byKey.set(key, row);
         fill.car.rows.push(row);
       }
@@ -154,6 +188,9 @@ export function ledgerForMonth(monthParam?: string): LedgerData {
 
   const out: LedgerBlock[] = [...blocks.values()];
   for (const block of out) {
+    block.cars.sort((a, b) =>
+      (a.carNumber || '').localeCompare(b.carNumber || '', undefined, { numeric: true }),
+    );
     for (const car of block.cars) {
       for (const row of car.rows) {
         if (row.limit && row.limit > 0) row.left = Math.max(row.limit - row.total, 0);
@@ -162,16 +199,16 @@ export function ledgerForMonth(monthParam?: string): LedgerData {
       }
     }
   }
+  out.sort(byFlat);
 
   return { month, days, blocks: out };
 }
 
 /**
- * GET /api/ledger?month=YYYY-MM — the whole studio's month, grouped the way
- * the log book reads: one block per customer (name + phone), the cars under
- * them, and each car's service rows across the days of the month. The daily
- * counters fill themselves from whatever the workers submit — nobody types
- * dates.
+ * GET /api/ledger?month=YYYY-MM — the whole studio's month, flat by flat:
+ * one block per flat number, the cars parked in it, and each car's service
+ * rows across the days of the month. The daily counters fill themselves from
+ * whatever the workers submit — nobody types dates.
  */
 router.get('/', (req, res) => {
   res.json(ledgerForMonth(String(req.query.month ?? '')));

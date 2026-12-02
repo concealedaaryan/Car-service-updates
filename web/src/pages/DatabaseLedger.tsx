@@ -2,7 +2,35 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, ExternalLink, RefreshCw, ShieldCheck } from '../components/icons';
 import { Alert, Button, Spinner, ZoneHead } from '../components/ui';
 import { API_BASE, api } from '../lib/api';
+import { prettyPhone } from '../lib/format';
 import type { LedgerData } from '../lib/types';
+
+/**
+ * The book's left columns, in pixels. The first six never scroll away on a
+ * wide screen, so a row always says which flat and which plate it belongs to.
+ */
+const COL = {
+  name: 112,
+  flat: 84,
+  reg: 132,
+  phone: 122,
+  model: 104,
+  service: 96,
+  total: 48,
+  left: 48,
+};
+
+/** Where each of those columns sits when it is pinned to the left. */
+const PIN = {
+  name: 0,
+  flat: COL.name,
+  reg: COL.name + COL.flat,
+  phone: COL.name + COL.flat + COL.reg,
+  model: COL.name + COL.flat + COL.reg + COL.phone,
+  service: COL.name + COL.flat + COL.reg + COL.phone + COL.model,
+};
+
+const DAY_WIDTH = 24;
 
 function currentMonth(): string {
   const now = new Date();
@@ -146,6 +174,18 @@ export default function DatabaseLedger() {
   const todayMonth = currentMonth();
   const canGoNext = month < todayMonth;
   const days = Array.from({ length: data?.days ?? 30 }, (_, i) => i + 1);
+  // The table is exactly as wide as its columns, so the pinned left columns
+  // land where they are meant to.
+  const tableWidth =
+    COL.name +
+    COL.flat +
+    COL.reg +
+    COL.phone +
+    COL.model +
+    COL.service +
+    days.length * DAY_WIDTH +
+    COL.total +
+    COL.left;
 
   return (
     <div className="stack">
@@ -181,74 +221,184 @@ export default function DatabaseLedger() {
       ) : !data || data.blocks.length === 0 ? (
         <p className="px-1 text-[13px] text-[#4a5468]">No customers on the books yet.</p>
       ) : (
-        data.blocks.map((block) => (
-          <section key={block.key} className="zone" data-hue={block.package ? 'teal' : 'amber'}>
-            <ZoneHead
-              title={block.name || '(no name)'}
-              meta={`${block.bay ?? 'no bay'}${block.package ? ` · ${block.package.label}` : ''} · ${block.total} done`}
-            />
-            <div className="panel overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full max-w-full min-w-[560px] border-collapse">
-                  <thead>
-                    <tr className="border-b border-[rgba(11,18,32,0.08)] bg-[#0b1220] text-white">
-                      <th className="sticky left-0 z-10 min-w-[10rem] bg-[#0b1220] px-3 py-2 text-left text-[10px] font-bold uppercase tracking-[0.12em]">
-                        Car / Service
-                      </th>
+        data.blocks.map((block) => {
+          // Every plate in the flat gets its three rows — waterless, foam,
+          // interior — so the flat's row count is the sum of its cars' rows.
+          const flatRows = block.cars.reduce((sum, car) => sum + car.rows.length, 0);
+          const packages = [...new Set(block.cars.map((car) => car.package?.label).filter(Boolean))];
+          return (
+            <section key={block.key || 'no-flat'} className="zone" data-hue={packages.length > 0 ? 'teal' : 'amber'}>
+              <ZoneHead
+                title={block.bay ? `Flat ${block.bay}` : 'No flat yet'}
+                meta={`${block.cars.length} car${block.cars.length === 1 ? '' : 's'}${
+                  packages.length > 0 ? ` · ${packages.join(', ')}` : ''
+                } · ${block.total} done`}
+              />
+              <div className="panel overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="border-collapse" style={{ tableLayout: 'fixed', width: tableWidth }}>
+                    <colgroup>
+                      <col style={{ width: COL.name }} />
+                      <col style={{ width: COL.flat }} />
+                      <col style={{ width: COL.reg }} />
+                      <col style={{ width: COL.phone }} />
+                      <col style={{ width: COL.model }} />
+                      <col style={{ width: COL.service }} />
                       {days.map((day) => (
-                        <th
-                          key={day}
-                          className={`px-1 py-2 text-center font-mono text-[10px] font-semibold ${
-                            day === today && month === todayMonth ? 'bg-white/25 text-white' : 'text-white/65'
-                          }`}
-                        >
-                          {day}
-                        </th>
+                        <col key={day} style={{ width: DAY_WIDTH }} />
                       ))}
-                      <th className="px-2 py-2 text-center text-[10px] font-bold uppercase tracking-[0.12em]">Total</th>
-                      <th className="px-2 py-2 text-center text-[10px] font-bold uppercase tracking-[0.12em]">Left</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {block.cars.map((car) => {
-                      const paddingLeftCols = 0;
-                      void paddingLeftCols;
-                      return car.rows.map((row, rowIndex) => (
-                        <tr key={`${car.id}-${row.name}`} className="border-b border-[rgba(11,18,32,0.05)] last:border-0">
-                          <td className="sticky left-0 z-10 bg-white px-3 py-2">
-                            <span className="block font-mono text-[12px] font-extrabold text-[#0b1220]">
-                              {car.carNumber}
-                            </span>
-                            <span className="block text-[11px] text-[#4a5468]">{row.name}</span>
-                          </td>
-                          {days.map((day) => {
-                            const count = row.counts[String(day)] ?? 0;
-                            return (
-                              <td key={day} className="px-0.5 py-1.5 text-center">
-                                {count > 0 ? (
-                                  <span className="inline-grid h-6 w-6 place-items-center rounded-full bg-[#0b1220] font-mono text-[11px] font-bold text-white">
-                                    {count}
-                                  </span>
-                                ) : null}
+                      <col style={{ width: COL.total }} />
+                      <col style={{ width: COL.left }} />
+                    </colgroup>
+                    <thead>
+                      <tr className="border-b border-[rgba(11,18,32,0.08)] bg-[#0b1220] text-white">
+                        <th
+                          className="md:sticky md:z-20 bg-[#0b1220] px-2 py-2 text-left text-[10px] font-bold uppercase tracking-[0.12em]"
+                          style={{ left: PIN.name }}
+                        >
+                          Client Name
+                        </th>
+                        <th
+                          className="md:sticky md:z-20 bg-[#0b1220] px-2 py-2 text-left text-[10px] font-bold uppercase tracking-[0.12em]"
+                          style={{ left: PIN.flat }}
+                        >
+                          Flat Number
+                        </th>
+                        <th
+                          className="md:sticky md:z-20 bg-[#0b1220] px-2 py-2 text-left text-[10px] font-bold uppercase tracking-[0.12em]"
+                          style={{ left: PIN.reg }}
+                        >
+                          Registration Number
+                        </th>
+                        <th
+                          className="md:sticky md:z-20 bg-[#0b1220] px-2 py-2 text-left text-[10px] font-bold uppercase tracking-[0.12em]"
+                          style={{ left: PIN.phone }}
+                        >
+                          Phone Number
+                        </th>
+                        <th
+                          className="md:sticky md:z-20 bg-[#0b1220] px-2 py-2 text-left text-[10px] font-bold uppercase tracking-[0.12em]"
+                          style={{ left: PIN.model }}
+                        >
+                          Car Model
+                        </th>
+                        <th
+                          className="md:sticky md:z-20 bg-[#0b1220] px-2 py-2 text-left text-[10px] font-bold uppercase tracking-[0.12em]"
+                          style={{ left: PIN.service }}
+                        >
+                          Service Done
+                        </th>
+                        {days.map((day) => (
+                          <th
+                            key={day}
+                            className={`px-1 py-2 text-center font-mono text-[10px] font-semibold ${
+                              day === today && month === todayMonth ? 'bg-white/25 text-white' : 'text-white/65'
+                            }`}
+                          >
+                            {day}
+                          </th>
+                        ))}
+                        <th className="px-2 py-2 text-center text-[10px] font-bold uppercase tracking-[0.12em]">Total</th>
+                        <th className="px-2 py-2 text-center text-[10px] font-bold uppercase tracking-[0.12em]">Left</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {block.cars.map((car, carIndex) =>
+                        car.rows.map((row, rowIndex) => {
+                          const first = rowIndex === 0;
+                          return (
+                            <tr
+                              key={`${car.id}-${row.name}`}
+                              className="border-b border-[rgba(11,18,32,0.05)] last:border-0"
+                            >
+                              {first ? (
+                                <>
+                                  <td
+                                    rowSpan={car.rows.length}
+                                    className="md:sticky md:z-10 bg-white px-2 py-2 align-top"
+                                    style={{ left: PIN.name }}
+                                  >
+                                    <span className="block truncate text-[12px] font-semibold text-[#0b1220]">
+                                      {car.name ?? '—'}
+                                    </span>
+                                  </td>
+                                  {carIndex === 0 ? (
+                                    <td
+                                      rowSpan={flatRows}
+                                      className="md:sticky md:z-10 bg-white px-2 py-2 align-top"
+                                      style={{ left: PIN.flat }}
+                                    >
+                                      <span className="block truncate font-mono text-[12px] font-extrabold text-[#0b1220]">
+                                        {block.bay ?? '—'}
+                                      </span>
+                                    </td>
+                                  ) : null}
+                                  <td
+                                    rowSpan={car.rows.length}
+                                    className="md:sticky md:z-10 bg-white px-2 py-2 align-top"
+                                    style={{ left: PIN.reg }}
+                                  >
+                                    <span className="block truncate font-mono text-[12px] font-extrabold tracking-wide text-[#0b1220]">
+                                      {car.carNumber || '—'}
+                                    </span>
+                                  </td>
+                                  <td
+                                    rowSpan={car.rows.length}
+                                    className="md:sticky md:z-10 bg-white px-2 py-2 align-top"
+                                    style={{ left: PIN.phone }}
+                                  >
+                                    <span className="block truncate font-mono text-[11px] text-[#4a5468]">
+                                      {car.phone ? prettyPhone(car.phone) : '—'}
+                                    </span>
+                                  </td>
+                                  <td
+                                    rowSpan={car.rows.length}
+                                    className="md:sticky md:z-10 bg-white px-2 py-2 align-top"
+                                    style={{ left: PIN.model }}
+                                  >
+                                    <span className="block truncate text-[12px] text-[#0b1220]">
+                                      {car.carModel || '—'}
+                                    </span>
+                                  </td>
+                                </>
+                              ) : null}
+                              <td
+                                className="md:sticky md:z-10 bg-white px-2 py-2"
+                                style={{ left: PIN.service }}
+                              >
+                                <span className="block truncate text-[12px] font-bold text-[#0b1220]">
+                                  {row.label}
+                                </span>
                               </td>
-                            );
-                          })}
-                          <td className="px-2 py-2 text-center font-mono text-[13px] font-extrabold text-[#0b1220]">
-                            {row.total}
-                          </td>
-                          <td className="px-2 py-2 text-center font-mono text-[11px] font-bold text-[#4a5468]">
-                            {row.left !== null ? row.left : row.limit === 0 ? '—' : ''}
-                          </td>
-                          {rowIndex === 0 ? null : null}
-                        </tr>
-                      ));
-                    })}
-                  </tbody>
-                </table>
+                              {days.map((day) => {
+                                const count = row.counts[String(day)] ?? 0;
+                                return (
+                                  <td key={day} className="px-0.5 py-1.5 text-center">
+                                    {count > 0 ? (
+                                      <span className="inline-grid h-6 w-6 place-items-center rounded-full bg-[#0b1220] font-mono text-[11px] font-bold text-white">
+                                        {count}
+                                      </span>
+                                    ) : null}
+                                  </td>
+                                );
+                              })}
+                              <td className="px-1 py-2 text-center font-mono text-[13px] font-extrabold text-[#0b1220]">
+                                {row.total}
+                              </td>
+                              <td className="px-1 py-2 text-center font-mono text-[11px] font-bold text-[#4a5468]">
+                                {row.left !== null ? row.left : row.limit === 0 ? '—' : ''}
+                              </td>
+                            </tr>
+                          );
+                        }),
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          </section>
-        ))
+            </section>
+          );
+        })
       )}
 
       {/* workbook, spreadsheet links and the import — all owner material */}

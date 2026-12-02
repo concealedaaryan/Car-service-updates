@@ -12,6 +12,8 @@ interface Props {
   defaultDialCode?: string;
   /** When adding a car from a flat's page, the flat is already filled in. */
   presetBay?: string | null;
+  /** When adding another plate to a flat, the phone of that flat's car comes along. */
+  presetPhone?: string | null;
   onSaved?: (customer: Customer) => void;
 }
 
@@ -21,7 +23,15 @@ interface Props {
  * then shows the plate instead of a blank). The package is picked by
  * number — 1 to 4, the studio's four packages.
  */
-export default function CustomerSheet({ open, onClose, customer, defaultDialCode = '91', presetBay, onSaved }: Props) {
+export default function CustomerSheet({
+  open,
+  onClose,
+  customer,
+  defaultDialCode = '91',
+  presetBay,
+  presetPhone,
+  onSaved,
+}: Props) {
   const { toast } = useToast();
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -34,17 +44,25 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
   const [packageId, setPackageId] = useState<number | ''>('');
   const [saving, setSaving] = useState(false);
 
+  // A plate added to a flat belongs to that flat — the number is not up for
+  // grabs here.
+  const flatLocked = !customer && Boolean(presetBay);
+
   useEffect(() => {
     if (!open) return;
     setName(customer?.name ?? '');
-    setPhone(customer?.phone ?? (defaultDialCode ? `+${defaultDialCode} ` : ''));
+    setPhone(
+      customer?.phone ??
+        presetPhone ??
+        (defaultDialCode ? `+${defaultDialCode} ` : ''),
+    );
     setCarNumber(customer?.carNumber ?? '');
     setCarModel(customer?.carModel ?? '');
     setBay(customer?.bay ?? presetBay ?? '');
     setOptIn(customer ? customer.whatsappOptIn === 1 : true);
     setNotes(customer?.notes ?? '');
     setPackageId(customer?.packageId ?? (customer?.packageName ? '' : ''));
-  }, [open, customer, defaultDialCode, presetBay]);
+  }, [open, customer, defaultDialCode, presetBay, presetPhone]);
 
   // The four packages load once; the owner picks by number.
   useEffect(() => {
@@ -115,12 +133,16 @@ export default function CustomerSheet({ open, onClose, customer, defaultDialCode
               autoCapitalize="characters"
             />
           </Field>
-          <Field label="Parking flat" hint="What the worker types on the floor">
+          <Field
+            label="Parking flat"
+            hint={flatLocked ? 'This plate belongs to that flat' : 'What the worker types on the floor'}
+          >
             <input
-              className="input"
+              className={`input ${flatLocked ? 'readOnly:bg-[rgba(11,18,32,0.04)] readOnly:text-[#4a5468]' : ''}`}
               data-testid="customer-bay"
               placeholder="C132"
               value={bay}
+              readOnly={flatLocked}
               onChange={(event) => setBay(event.target.value)}
             />
           </Field>
