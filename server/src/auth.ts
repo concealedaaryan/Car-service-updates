@@ -103,24 +103,30 @@ authRouter.post('/login', (req, res) => {
   if (!byUsername && !isValidPhone(phone)) {
     return res.status(400).json({ error: 'Type the username or the 10-digit phone number this account signs in with.' });
   }
-  const identifier = byUsername ? `u:${usernameRaw.toLowerCase()}` : `p:${phone}`;
+
+  // The sign-in form sends whatever was typed in the username field, so a
+  // ten-digit number arrives here as a "username". Numbers are numbers.
+  const typed = byUsername ? usernameRaw : phone;
+  const digits = normalizePhone(typed);
+  const phoneHandle = digits.length === 10;
+  const identifier = phoneHandle ? `p:${digits}` : `u:${typed.toLowerCase()}`;
 
   const lock = attempts.get(identifier);
   if (lock && lock.until > Date.now()) {
     return res.status(429).json({ error: 'Too many wrong PINs — wait a minute and try again.' });
   }
 
-  const user = byUsername
-    ? (db
-        .prepare(`SELECT id, name, role, pin_hash AS pinHash, active FROM users WHERE lower(username) = lower(?)`)
-        .get(usernameRaw) as
-        | { id: number; name: string; role: SessionUser['role']; pinHash: string; active: number }
-        | undefined)
-    : (db
-        .prepare(`SELECT id, name, role, pin_hash AS pinHash, active FROM users WHERE phone = ?`)
-        .get(phone) as
-        | { id: number; name: string; role: SessionUser['role']; pinHash: string; active: number }
-        | undefined);
+  const ACCOUNT = 'id, name, role, pin_hash AS pinHash, active';
+  const byUsernameRow = db.prepare(`SELECT ${ACCOUNT} FROM users WHERE lower(username) = lower(?)`);
+  const byPhoneRow = db.prepare(`SELECT ${ACCOUNT} FROM users WHERE phone = ?`);
+
+  let user = (byUsername ? byUsernameRow.get(usernameRaw) : byPhoneRow.get(phone)) as
+    | { id: number; name: string; role: SessionUser['role']; pinHash: string; active: number }
+    | undefined;
+  // No account by that name? A ten-digit number is the account's phone.
+  if (!user && byUsername && phoneHandle) {
+    user = byPhoneRow.get(digits) as typeof user;
+  }
 
   if (!user) {
     const count = (lock?.count ?? 0) + 1;

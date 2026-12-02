@@ -366,6 +366,26 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    id: 13,
+    name: 'usernames for the seeded accounts',
+    run: (d) => {
+      // The seeded accounts had a phone but no username, and the sign-in form
+      // sends whatever was typed in the username field — so on a fresh install
+      // nobody could get in. Give them a name as well as a number.
+      const seeded: [string, string][] = [
+        ['Owner', 'owner'],
+        ['Ravi', 'ravi'],
+        ['Suresh', 'suresh'],
+      ];
+      const taken = d.prepare(`SELECT id FROM users WHERE lower(username) = lower(?)`);
+      const assign = d.prepare(`UPDATE users SET username = ? WHERE name = ? AND username IS NULL`);
+      for (const [name, username] of seeded) {
+        if (taken.get(username)) continue;
+        assign.run(username, name);
+      }
+    },
+  },
 ];
 
 function runMigrations() {
