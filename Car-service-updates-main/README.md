@@ -92,6 +92,13 @@ npm start            # serves API + web on :4000
 Workers open `http://<server-ip>:4000` on their phones, then "Add to Home screen".
 The app ships with demo customers and services so you can try the flow immediately.
 
+## Quick deploy (Railway + Vercel)
+
+1. Push this repo to your own GitHub.
+2. **API on Railway:** New project → Deploy from GitHub → add a Volume at `/data` → set `DATA_DIR=/data`, `PUBLIC_URL`, `CORS_ORIGIN`, `TZ=Asia/Kolkata`, `WHATSAPP_MODE=simulator`.
+3. **Web app on Vercel:** Root Directory `web`, Build Command `npm run build`, Output Directory `dist`, and set `VITE_API_BASE=https://<your-railway-domain>`.
+4. Set `CORS_ORIGIN=https://<your-vercel-app>.vercel.app` on Railway.
+
 ## Hosting
 
 The app is two pieces:
