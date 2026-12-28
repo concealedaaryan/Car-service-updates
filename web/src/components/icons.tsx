@@ -38,6 +38,7 @@ import {
   SignOut as PhSignOut,
   Trash as PhTrash,
   Tray as PhTray,
+  UploadSimple as PhUploadSimple,
   User as PhUser,
   Users as PhUsers,
   Warning as PhWarning,
@@ -124,6 +125,7 @@ export const Send = icon(PhPaperPlaneTilt);
 export const Settings = icon(PhGearSix);
 export const ShieldCheck = icon(PhShieldCheck);
 export const Trash2 = icon(PhTrash);
+export const Upload = icon(PhUploadSimple);
 export const User = icon(PhUser);
 export const Users = icon(PhUsers);
 export const Wrench = icon(PhWrench);

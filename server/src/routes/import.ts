@@ -189,7 +189,11 @@ function findHeader(grid: string[][]): number {
     const joined = grid[i].join(' ').toLowerCase();
     // The book always has a flat/parking column; a car or phone column sits
     // next to it. (The phone-number book has no car column at all yet.)
-    if (/parking|flat|bay/.test(joined) && /car|phone|mobile/.test(joined)) return i;
+    if (/parking|flat|bay/.test(joined) && /car|phone|mobile|customer number/.test(joined)) return i;
+    // A plain customer list ("Name, Phone, Car Number…") has no flat column
+    // at all — its header row is the one pairing a name with a phone column.
+    if (/name/.test(joined) && /phone|mobile|contact|whatsapp/.test(joined)) return i;
+    if (/car|registration|plate|vehicle/.test(joined) && /phone|mobile|contact|whatsapp/.test(joined)) return i;
   }
   return 0;
 }
@@ -202,18 +206,30 @@ function mapColumns(header: string[]): ColumnMap {
     }
     return -1;
   };
+  // "Customer Number" is how a phone list labels the phone column — claim it
+  // for the phone before the name finder takes every "customer…" header.
+  const phone = find('phone', 'mobile', 'contact', 'whatsapp', 'customer number', 'customer phone', 'customer mobile');
+  const findName = (): number => {
+    for (let i = 0; i < header.length; i++) {
+      if (i === phone) continue;
+      const h = header[i].toLowerCase();
+      if (['owner', 'client', 'customer', 'name'].some((w) => h.includes(w))) return i;
+    }
+    return -1;
+  };
   return {
     bay: find('parking', 'flat', 'bay'),
-    // The book calls it "registration number"; the template says "Car Number".
-    car: find('registration', 'regn', 'car number', 'car no', 'number plate', 'plate', 'car'),
-    name: find('owner', 'client', 'customer'),
-    phone: find('phone', 'mobile', 'contact', 'whatsapp'),
+    // The book calls it "registration number"; the template says "Car Number";
+    // a plain customer list may say "Name" instead of "Owner Name".
+    car: find('registration', 'regn', 'car number', 'car no', 'vehicle number', 'vehicle no', 'reg no', 'number plate', 'plate', 'car'),
+    name: findName(),
+    phone,
     pkg: find('package'),
     time: find('time', 'slot'),
     notes: find('note', 'remark', 'model', 'mode'),
     // The book writes the car's model in a column of its own — it belongs on
     // the car, not in the notes.
-    carModel: find('car mode', 'car model'),
+    carModel: find('car mode', 'car model', 'vehicle model', 'model'),
     svc: find('service done', 'service'),
   };
 }
@@ -386,11 +402,16 @@ router.post('/customers', async (req, res, next) => {
     const headerRow = findHeader(grid);
     const cols = mapColumns(grid[headerRow] ?? []);
     // A book can start as flat + phone only — plates get typed later. When
-    // there is no car column but names, phones and flats exist, the rows file
-    // as plate-less customers instead of erroring.
-    const flatOnly = cols.car < 0 && cols.name >= 0 && cols.phone >= 0;
+    // there is no car column but phones exist with a name or a flat, the rows
+    // file as plate-less customers instead of erroring. A bare phone + flat
+    // list (no name column at all) files too: phone + flat is the match key,
+    // and the name gets typed in later.
+    const flatOnly = cols.car < 0 && cols.phone >= 0 && (cols.name >= 0 || cols.bay >= 0);
     if (cols.car < 0 && !flatOnly) {
-      return res.status(400).json({ error: 'Could not find a "Car Number" column in the sheet.' });
+      return res.status(400).json({
+        error:
+          'Could not find a "Car Number" column in the sheet. Use the template columns — Name, Phone, Car Number, Parking/Flat, Package (1–4), Notes, Car Model — or a Name + Phone list, or a bare Phone + Flat list, with no plate column.',
+      });
     }
     applyMerges(grid, sheet.merges, flatOnly ? -1 : cols.car);
 
@@ -508,15 +529,21 @@ router.post('/customers', async (req, res, next) => {
           rowsUpdated++;
           continue;
         }
-        if (!rec.name) {
+        // A row with neither name nor phone has nothing to file under. A
+        // phone + flat row with no name yet files anyway — the name is typed
+        // in later, and a repeat upload tops the same row up by phone + flat.
+        if (!rec.name && !rec.phone) {
           skipped.push({ row: rowNo, reason: 'No owner name on this row — type it in the name tile.' });
           continue;
         }
         db.prepare(
           `INSERT INTO customers (name, phone, car_number, bay, whatsapp_opt_in, notes, package_name, package_cleans, package_id)
            VALUES (?, ?, '', ?, 1, ?, NULL, NULL, NULL)`,
-        ).run(rec.name, rec.phone, rec.bay || null, notes);
+        ).run(rec.name || null, rec.phone, rec.bay || null, notes);
         carsCreated++;
+        if (!rec.name) {
+          warnings.push({ row: rowNo, text: 'No customer name yet — add it so the floor can find this customer.' });
+        }
         if (!rec.phone) {
           warnings.push({ row: rowNo, text: 'No phone number yet — add it so this customer can receive updates.' });
         }

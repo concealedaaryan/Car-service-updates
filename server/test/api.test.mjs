@@ -1211,3 +1211,96 @@ test('the phone book with merged tiles: padding rows never become extra customer
     await call('DELETE', `/api/customers/${c.id}`);
   }
 });
+
+test('bulk upload: a plain Name/Phone/Car sheet imports, banner row and all', async () => {
+  // The headers a customer's own Excel/CSV list uses — "Name", not
+  // "Owner Name" — under a title row, Notes before Car Model.
+  const csv = [
+    'Studio customer list',
+    'Name,Phone,Car Number,Parking/Flat,Package,Notes,Car Model',
+    'Generic Tester,9811100001,HR26FD1234,B1-C204,2,Blue car,Swift VXi',
+    'Generic Tester,9811100001,DL8CAB5678,B1-C204,2,Second car,Creta',
+  ].join('\n');
+  const file = `data:text/csv;base64,${Buffer.from(csv).toString('base64')}`;
+
+  const first = await call('POST', '/api/import/customers', { file });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.inserted.customers, 1);
+  assert.equal(first.data.inserted.cars, 2);
+  assert.equal(first.data.skipped.length, 0);
+
+  const car = (await call('GET', '/api/customers?q=HR26FD1234')).data.customers[0];
+  assert.equal(car.name, 'Generic Tester', 'a plain "Name" column is the owner');
+  assert.equal(car.phone, '+919811100001');
+  assert.equal(car.bay, 'B1-C204');
+  assert.equal(car.carModel, 'Swift VXi');
+  assert.equal(car.packageId, 2);
+  assert.match(car.notes, /Blue car/);
+
+  // The same file again only tops the cars up.
+  const again = await call('POST', '/api/import/customers', { file });
+  assert.equal(again.data.inserted.cars, 0);
+  assert.ok(again.data.updated >= 2);
+  await call('DELETE', `/api/customers/${car.id}`);
+  const secondCar = (await call('GET', '/api/customers?q=DL8CAB5678')).data.customers[0];
+  await call('DELETE', `/api/customers/${secondCar.id}`);
+
+  // And a bare Name + Phone list (no plate or flat columns) files them
+  // plate-less, ready for the plate to be added later.
+  const bare = ['Name,Phone', 'Plate Less,9811100003'].join('\n');
+  const bareFile = `data:text/csv;base64,${Buffer.from(bare).toString('base64')}`;
+  const bareImport = await call('POST', '/api/import/customers', { file: bareFile });
+  assert.equal(bareImport.status, 200);
+  assert.equal(bareImport.data.inserted.cars, 1);
+  assert.equal(bareImport.data.skipped.length, 0);
+
+  const plateLess = (await call('GET', '/api/customers?q=Plate Less')).data.customers[0];
+  assert.equal(plateLess.carNumber, '');
+  assert.equal(plateLess.phone, '+919811100003');
+  await call('DELETE', `/api/customers/${plateLess.id}`);
+});
+
+test('bulk upload: a bare customer-number + flat list imports, name left blank', async () => {
+  // No name column, no plate column — "Customer Number" labels the phone.
+  const csv = [
+    'Customer Number,Flat Number',
+    '9811100010,C132',
+    '9811100010,C132',
+    '+91 98111 00011,B292',
+    '123,C999',
+  ].join('\n');
+  const file = `data:text/csv;base64,${Buffer.from(csv).toString('base64')}`;
+
+  const first = await call('POST', '/api/import/customers', { file });
+  assert.equal(first.status, 200);
+  assert.equal(first.data.inserted.cars, 2, 'the repeated C132 line files once');
+  assert.equal(first.data.inserted.customers, 2);
+  assert.ok(first.data.skipped.some((s) => /Phone/.test(s.reason)), 'the short number is reported, not lost');
+  assert.ok(first.data.warnings.length >= 2, 'both rows warn that the name is still missing');
+  assert.ok(first.data.warnings.every((w) => /No customer name/.test(w.text)));
+
+  const c132 = (await call('GET', '/api/customers?q=C132')).data.customers;
+  assert.equal(c132.length, 1);
+  assert.equal(c132[0].name, null, '"Customer Number" read as the phone, not a name');
+  assert.equal(c132[0].phone, '+919811100010');
+  assert.equal(c132[0].carNumber, '');
+  assert.equal(c132[0].bay, 'C132');
+
+  // The same list again tops the same rows up by phone + flat.
+  const again = await call('POST', '/api/import/customers', { file });
+  assert.equal(again.data.inserted.cars, 0);
+  assert.ok(again.data.updated >= 2);
+
+  // And a plain "Phone" header works the same way.
+  const plain = ['Phone,Parking/Flat', '9811100012,D512'].join('\n');
+  const plainFile = `data:text/csv;base64,${Buffer.from(plain).toString('base64')}`;
+  const plainImport = await call('POST', '/api/import/customers', { file: plainFile });
+  assert.equal(plainImport.data.inserted.cars, 1);
+  const d512 = (await call('GET', '/api/customers?q=D512')).data.customers[0];
+  assert.equal(d512.phone, '+919811100012');
+  await call('DELETE', `/api/customers/${d512.id}`);
+
+  const b292 = (await call('GET', '/api/customers?q=B292')).data.customers[0];
+  await call('DELETE', `/api/customers/${c132[0].id}`);
+  await call('DELETE', `/api/customers/${b292.id}`);
+});

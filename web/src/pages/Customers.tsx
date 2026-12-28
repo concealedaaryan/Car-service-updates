@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Car, Pencil, Plus, Search, Trash2, Users } from '../components/icons';
+import { Car, Pencil, Plus, Search, Trash2, Upload, Users } from '../components/icons';
+import BulkUploadSheet from '../components/BulkUploadSheet';
 import CustomerSheet from '../components/CustomerSheet';
 import { Button, EmptyState, PageHeader, Reveal, Row, RowArrow, Section, Sheet, SkeletonSection } from '../components/ui';
 import { useToast } from '../context/ToastContext';
@@ -14,6 +15,7 @@ export default function Customers() {
   const [loading, setLoading] = useState(true);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [selected, setSelected] = useState<Customer | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -58,15 +60,25 @@ export default function Customers() {
         eyebrow="Book"
         title="Customers"
         action={
-          <Button
-            size="sm"
-            onClick={() => {
-              setEditing(null);
-              setSheetOpen(true);
-            }}
-          >
-            <Plus size={15} strokeWidth={2.4} /> Add
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="bulk-upload-open"
+              onClick={() => setUploadOpen(true)}
+            >
+              <Upload size={15} strokeWidth={2.4} /> Upload
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditing(null);
+                setSheetOpen(true);
+              }}
+            >
+              <Plus size={15} strokeWidth={2.4} /> Add
+            </Button>
+          </div>
         }
       />
 
@@ -90,7 +102,7 @@ export default function Customers() {
         <EmptyState
           icon={<Users size={28} strokeWidth={1.6} />}
           title={query ? 'No matching customer' : 'No customers yet'}
-          body="Add the cars you look after — the bay and car number are used in the WhatsApp message."
+          body="Add the cars you look after — or bulk upload an Excel or CSV list with the Upload button above."
         />
       ) : (
         <Reveal delay={60}>
@@ -136,6 +148,17 @@ export default function Customers() {
       )}
 
       <CustomerSheet open={sheetOpen} onClose={() => setSheetOpen(false)} customer={editing} onSaved={() => void load()} />
+
+      <BulkUploadSheet
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        onImported={() => {
+          // Land on the full book so the new cars are actually visible;
+          // clearing the search re-runs the load effect on its own.
+          if (query) setQuery('');
+          else void load();
+        }}
+      />
 
       <Sheet open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.name ?? 'Customer'}>
         {selected ? (
