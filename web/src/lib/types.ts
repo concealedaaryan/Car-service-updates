@@ -210,7 +210,17 @@ export interface ImportResult {
   updated: number;
   skipped: { row: number; reason: string }[];
   warnings?: { row: number; text: string }[];
+  /** The workbook tab the rows came from. */
+  sheet?: string;
   count: number;
+}
+
+/** One tab of an uploaded workbook, as the dry run describes it. */
+export interface ImportSheetInfo {
+  name: string;
+  rows: number;
+  kind: 'cars' | 'plate-less' | 'phone-flat' | 'unrecognized';
+  headerRow: number | null;
 }
 
 export interface CustomerVisit {

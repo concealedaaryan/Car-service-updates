@@ -35,6 +35,8 @@ interface MergeRange {
 }
 
 interface SheetParse {
+  /** The tab's name in the workbook ("Sheet5", "Aug 2026"…); CSVs get "Sheet1". */
+  name: string;
   grid: string[][];
   merges: MergeRange[];
 }
@@ -80,7 +82,6 @@ async function readXlsx(buffer: Buffer): Promise<SheetParse[]> {
   const sheets: SheetParse[] = [];
   for (const sheetTag of splitTagged(workbookXml, /<sheet\b[^>]*\/?>(?:<\/sheet>)?/g)) {
     const name = /name="([^"]+)"/.exec(sheetTag)?.[1] ?? `sheet${sheets.length + 1}`;
-    void name;
     const rid = /r:id="([^"]+)"/.exec(sheetTag)?.[1];
     const target = rid ? relTarget.get(rid) : undefined;
     if (!target) continue;
@@ -136,7 +137,7 @@ async function readXlsx(buffer: Buffer): Promise<SheetParse[]> {
         merges.push({ r1: Math.min(r1, r2) - 1, c1: Math.min(c1, c2) - 1, r2: Math.max(r1, r2) - 1, c2: Math.max(c1, c2) - 1 });
       }
     }
-    sheets.push({ grid, merges });
+    sheets.push({ grid, merges, name });
   }
   return sheets;
 }
@@ -169,7 +170,7 @@ function readCsv(text: string): SheetParse {
   }
   row.push(field.trim());
   if (row.some((v) => v !== '')) rows.push(row);
-  return { grid: rows, merges: [] };
+  return { grid: rows, merges: [], name: 'Sheet1' };
 }
 
 interface ColumnMap {
@@ -189,7 +190,7 @@ function findHeader(grid: string[][]): number {
     const joined = grid[i].join(' ').toLowerCase();
     // The book always has a flat/parking column; a car or phone column sits
     // next to it. (The phone-number book has no car column at all yet.)
-    if (/parking|flat|bay/.test(joined) && /car|phone|mobile|customer number/.test(joined)) return i;
+    if (/parking|flat|bay|basement/.test(joined) && /car|phone|mobile|customer number/.test(joined)) return i;
     // A plain customer list ("Name, Phone, Car Number…") has no flat column
     // at all — its header row is the one pairing a name with a phone column.
     if (/name/.test(joined) && /phone|mobile|contact|whatsapp/.test(joined)) return i;
@@ -218,10 +219,11 @@ function mapColumns(header: string[]): ColumnMap {
     return -1;
   };
   return {
-    bay: find('parking', 'flat', 'bay'),
+    bay: find('parking', 'flat', 'bay', 'basement'),
     // The book calls it "registration number"; the template says "Car Number";
-    // a plain customer list may say "Name" instead of "Owner Name".
-    car: find('registration', 'regn', 'car number', 'car no', 'vehicle number', 'vehicle no', 'reg no', 'number plate', 'plate', 'car'),
+    // a plain customer list may say "Name" instead of "Owner Name". The book
+    // also misspells it "Registartion" on some sheets — that counts too.
+    car: find('registration', 'registartion', 'regn', 'car number', 'car no', 'vehicle number', 'vehicle no', 'reg no', 'number plate', 'plate', 'car'),
     name: findName(),
     phone,
     pkg: find('package'),
@@ -232,6 +234,62 @@ function mapColumns(header: string[]): ColumnMap {
     carModel: find('car mode', 'car model', 'vehicle model', 'model'),
     svc: find('service done', 'service'),
   };
+}
+
+type SheetKind = 'cars' | 'plate-less' | 'phone-flat';
+
+interface SheetCandidate {
+  sheet: SheetParse;
+  headerRow: number;
+  cols: ColumnMap;
+  score: number;
+  kind: SheetKind;
+}
+
+/**
+ * The best header row in one sheet: the row whose columns map to the most
+ * known fields and could actually file (a car column, or a phone with a
+ * name/flat beside it). A phone column that is also the name/flat/car column
+ * — a title banner mentioning phones and names in one cell — never counts.
+ */
+function evaluateSheet(sheet: SheetParse): SheetCandidate | null {
+  let best: SheetCandidate | null = null;
+  for (let i = 0; i < Math.min(sheet.grid.length, 30); i++) {
+    const cols = mapColumns(sheet.grid[i] ?? []);
+    if (cols.phone >= 0 && (cols.phone === cols.name || cols.phone === cols.bay || cols.phone === cols.car)) continue;
+    const flatOnlyCand = cols.car < 0 && cols.phone >= 0 && (cols.name >= 0 || cols.bay >= 0);
+    if (cols.car < 0 && !flatOnlyCand) continue;
+    const mapped = new Set(
+      [cols.bay, cols.car, cols.name, cols.phone, cols.pkg, cols.time, cols.notes, cols.carModel, cols.svc].filter(
+        (v) => v >= 0,
+      ),
+    );
+    const score = mapped.size * 10 + (cols.car >= 0 ? 15 : 0) + (cols.phone >= 0 ? 10 : 0) + (cols.name >= 0 ? 5 : 0);
+    const kind: SheetKind = cols.car >= 0 ? 'cars' : cols.name >= 0 ? 'plate-less' : 'phone-flat';
+    if (!best || score > best.score) best = { sheet, headerRow: i, cols, score, kind };
+  }
+  return best;
+}
+
+/** The most usable sheet in the workbook; ties go to the widest, then longest. */
+function bestSheetCandidate(sheets: SheetParse[]): SheetCandidate | null {
+  let best: SheetCandidate | null = null;
+  for (const sheet of sheets) {
+    const candidate = evaluateSheet(sheet);
+    if (!candidate) continue;
+    if (!best || candidate.score > best.score) {
+      best = candidate;
+      continue;
+    }
+    if (candidate.score === best.score) {
+      const width = (s: SheetParse) => s.grid[0]?.length ?? 0;
+      if (width(candidate.sheet) > width(best.sheet)) best = candidate;
+      else if (width(candidate.sheet) === width(best.sheet) && candidate.sheet.grid.length > best.sheet.grid.length) {
+        best = candidate;
+      }
+    }
+  }
+  return best;
 }
 
 /**
@@ -362,8 +420,10 @@ interface CarBlock {
 }
 
 /**
- * POST /api/import/customers — { file: dataURL } (xlsx or csv export from any
- * spreadsheet). One row per car; repeat parking/name/phone/package for every
+ * POST /api/import/customers — { file: dataURL, sheet?: tab name } (xlsx or
+ * csv export from any spreadsheet); { file, dryRun: true } only lists the
+ * workbook's sheets so the uploader can pick one. One row per car; repeat
+ * parking/name/phone/package for every
  * car of the same customer. Cars already on file keep their id; their bay,
  * name, phone and package get topped up. Everything is reported back so the
  * owner can fix the sheet and re-run.
@@ -393,14 +453,56 @@ router.post('/customers', async (req, res, next) => {
     if (allSheets.every((sheet) => sheet.grid.length === 0)) {
       return res.status(400).json({ error: 'The sheet is empty — check the saved file.' });
     }
-    // The widest sheet wins: template files have a rules banner in the middle.
-    const sheet = allSheets
-      .slice()
-      .sort((a, b) => (b.grid[0]?.length ?? 0) - (a.grid[0]?.length ?? 0) || b.grid.length - a.grid.length)[0];
-    const grid = sheet.grid;
 
-    const headerRow = findHeader(grid);
-    const cols = mapColumns(grid[headerRow] ?? []);
+    // A dry run only lists the workbook's sheets (with the kind of customer
+    // list each one looks like), so the uploader can pick one — a log book
+    // holds months of monthly sheets beside the one list that should file.
+    if (req.body?.dryRun === true) {
+      return res.json({
+        sheets: allSheets
+          .filter((s) => s.grid.length > 0)
+          .map((s) => {
+            const candidate = evaluateSheet(s);
+            return {
+              name: s.name,
+              rows: s.grid.length,
+              kind: candidate ? candidate.kind : 'unrecognized',
+              headerRow: candidate ? candidate.headerRow + 1 : null,
+            };
+          }),
+      });
+    }
+
+    // Which sheet files? The one the uploader picked by name; otherwise the
+    // most usable sheet in the book (the widest sheet used to win, which is
+    // how a monthly grid with 31 day columns hid the phone list).
+    const requestedSheet = typeof req.body?.sheet === 'string' ? req.body.sheet.trim() : '';
+    let sheet: SheetParse;
+    let headerRow: number;
+    let cols: ColumnMap;
+    if (requestedSheet) {
+      const found = allSheets.find((s) => s.name.toLowerCase() === requestedSheet.toLowerCase());
+      if (!found) return res.status(400).json({ error: `Sheet "${requestedSheet}" is not in this file.` });
+      sheet = found;
+      headerRow = findHeader(sheet.grid);
+      cols = mapColumns(sheet.grid[headerRow] ?? []);
+    } else {
+      const best = bestSheetCandidate(allSheets);
+      if (best) {
+        sheet = best.sheet;
+        headerRow = best.headerRow;
+        cols = best.cols;
+      } else {
+        // Nothing usable anywhere — fall back to the widest sheet so the
+        // error below names the same missing column as before.
+        sheet = allSheets
+          .slice()
+          .sort((a, b) => (b.grid[0]?.length ?? 0) - (a.grid[0]?.length ?? 0) || b.grid.length - a.grid.length)[0];
+        headerRow = findHeader(sheet.grid);
+        cols = mapColumns(sheet.grid[headerRow] ?? []);
+      }
+    }
+    const grid = sheet.grid;
     // A book can start as flat + phone only — plates get typed later. When
     // there is no car column but phones exist with a name or a flat, the rows
     // file as plate-less customers instead of erroring. A bare phone + flat
@@ -562,6 +664,7 @@ router.post('/customers', async (req, res, next) => {
         updated: rowsUpdated,
         skipped,
         warnings,
+        sheet: sheet.name,
         count: (db.prepare(`SELECT COUNT(*) AS n FROM customers`).get() as { n: number }).n,
       });
     }
@@ -669,17 +772,30 @@ router.post('/customers', async (req, res, next) => {
       }
 
       let pkg: number | null = null;
+      let unrecognizedPkg = '';
       if (block.pkg) {
         pkg = parsePackage(block.pkg);
         if (pkg === null) {
-          skipped.push({ row: rowNo, reason: `Package "${block.pkg}" is not one of 1–4.` });
-          continue;
+          // A plain out-of-range number ("9", "Package 7") is a typo worth
+          // stopping for. Free text is the old book's own plan wording
+          // ("Sr. No. 4", "Quaterly Package") — the car still files, with no
+          // package, and the wording rides along in the notes.
+          if (/^\s*#?\d+\s*$/.test(block.pkg) || /package\s*#?\s*\d/i.test(block.pkg)) {
+            skipped.push({ row: rowNo, reason: `Package "${block.pkg}" is not one of 1–4.` });
+            continue;
+          }
+          unrecognizedPkg = block.pkg;
+          warnings.push({
+            row: rowNo,
+            text: `Package "${block.pkg}" is not one of 1–4 — imported with no package.`,
+          });
         }
       }
       const labelList = block.labels.join(', ');
       const notes =
         [
           block.time ? `Time: ${block.time}` : '',
+          unrecognizedPkg ? `Package: ${unrecognizedPkg}` : '',
           labelList ? `Service done: ${labelList}` : '',
           block.notes,
         ]
@@ -772,6 +888,7 @@ router.post('/customers', async (req, res, next) => {
       updated: rowsUpdated,
       skipped,
       warnings,
+      sheet: sheet.name,
       count: (db.prepare(`SELECT COUNT(*) AS n FROM customers`).get() as { n: number }).n,
     });
   } catch (err) {

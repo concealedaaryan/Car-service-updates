@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { Download, Upload } from './icons';
 import { Alert, Button, Sheet } from './ui';
 import { api } from '../lib/api';
-import type { ImportResult } from '../lib/types';
+import type { ImportResult, ImportSheetInfo } from '../lib/types';
 
 interface Props {
   open: boolean;
@@ -31,6 +31,33 @@ function fileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Could not read that file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+const SHEET_KIND_LABEL: Record<ImportSheetInfo['kind'], string> = {
+  cars: 'Cars',
+  'plate-less': 'Names + phones',
+  'phone-flat': 'Phone + Flat',
+  unrecognized: 'No usable columns',
+};
+
+/**
+ * Which tab to preselect: the studio's book names its curated phone/flat
+ * list "Sheet5" among months of monthly sheets — otherwise the first tab
+ * that looks importable, in workbook order.
+ */
+function defaultSheet(sheets: ImportSheetInfo[]): string | null {
+  const usable = sheets.filter((s) => s.kind !== 'unrecognized');
+  const sheet5 = usable.find((s) => /^sheet\s*5$/i.test(s.name.trim()));
+  return sheet5?.name ?? usable[0]?.name ?? sheets[0]?.name ?? null;
+}
+
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -55,6 +82,10 @@ export default function BulkUploadSheet({ open, onClose, onImported }: Props) {
   const [downloading, setDownloading] = useState<'xlsx' | 'csv' | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sheets, setSheets] = useState<ImportSheetInfo[] | null>(null);
+  const [selectedSheet, setSelectedSheet] = useState<string | null>(null);
+  const [sheetsLoading, setSheetsLoading] = useState(false);
+  const dataUrlFor = useRef<{ file: File; url: string } | null>(null);
 
   // Every opening starts clean — last time's file and result are history.
   useEffect(() => {
@@ -63,6 +94,9 @@ export default function BulkUploadSheet({ open, onClose, onImported }: Props) {
     setResult(null);
     setError(null);
     setUploading(false);
+    setSheets(null);
+    setSelectedSheet(null);
+    dataUrlFor.current = null;
     if (inputRef.current) inputRef.current.value = '';
   }, [open]);
 
@@ -85,7 +119,31 @@ export default function BulkUploadSheet({ open, onClose, onImported }: Props) {
     }
     setError(null);
     setResult(null);
+    setSheets(null);
+    setSelectedSheet(null);
+    dataUrlFor.current = null;
     setFile(candidate);
+    void loadSheets(candidate);
+  };
+
+  // Ask the server what tabs this workbook holds (importing nothing), so a
+  // multi-sheet log book offers a picker instead of silently filing the
+  // wrong month. If the check itself fails, uploading still tries directly
+  // and surfaces the server's own error.
+  const loadSheets = async (candidate: File) => {
+    setSheetsLoading(true);
+    try {
+      const url = await readAsDataUrl(candidate);
+      dataUrlFor.current = { file: candidate, url };
+      const found = await api.listImportSheets(url);
+      if (dataUrlFor.current?.file !== candidate) return; // superseded by a newer pick
+      setSheets(found.sheets);
+      setSelectedSheet(defaultSheet(found.sheets));
+    } catch {
+      if (dataUrlFor.current?.file === candidate) setSheets(null);
+    } finally {
+      setSheetsLoading(false);
+    }
   };
 
   const onDrop = (event: DragEvent) => {
@@ -104,13 +162,10 @@ export default function BulkUploadSheet({ open, onClose, onImported }: Props) {
     setUploading(true);
     setError(null);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error('Could not read that file.'));
-        reader.readAsDataURL(file);
-      });
-      const imported = await api.importCustomers(dataUrl);
+      const dataUrl =
+        dataUrlFor.current?.file === file ? dataUrlFor.current.url : await readAsDataUrl(file);
+      const sheet = sheets && sheets.length > 1 ? (selectedSheet ?? undefined) : undefined;
+      const imported = await api.importCustomers(dataUrl, sheet);
       setResult(imported);
       onImported?.(imported);
     } catch (err) {
@@ -124,6 +179,9 @@ export default function BulkUploadSheet({ open, onClose, onImported }: Props) {
     setFile(null);
     setResult(null);
     setError(null);
+    setSheets(null);
+    setSelectedSheet(null);
+    dataUrlFor.current = null;
     if (inputRef.current) inputRef.current.value = '';
   };
 
@@ -145,7 +203,7 @@ export default function BulkUploadSheet({ open, onClose, onImported }: Props) {
   };
 
   const summary = result
-    ? `${plural(result.inserted.cars, 'new car', 'new cars')} added (${plural(result.inserted.customers, 'new customer', 'new customers')}), ${plural(result.updated, 'row', 'rows')} updated. ${result.count} cars on file now.`
+    ? `${plural(result.inserted.cars, 'new car', 'new cars')} added (${plural(result.inserted.customers, 'new customer', 'new customers')}), ${plural(result.updated, 'row', 'rows')} updated. ${result.count} cars on file now.${result.sheet ? ` From sheet "${result.sheet}".` : ''}`
     : null;
 
   return (
@@ -172,7 +230,7 @@ export default function BulkUploadSheet({ open, onClose, onImported }: Props) {
               className="flex-1"
               onClick={() => void upload()}
               loading={uploading}
-              disabled={!file}
+              disabled={!file || sheetsLoading || (Boolean(sheets && sheets.length > 1) && !selectedSheet)}
               data-testid="bulk-upload-submit"
             >
               Upload customers
@@ -239,6 +297,33 @@ export default function BulkUploadSheet({ open, onClose, onImported }: Props) {
             </span>
           </label>
         </div>
+
+        {sheetsLoading ? (
+          <p className="text-[12px] text-[#4a5468]" role="status">
+            Checking which sheets this file has…
+          </p>
+        ) : sheets && sheets.length > 1 ? (
+          <div>
+            <label className="label" htmlFor="bulk-upload-sheet">
+              Sheet to import
+            </label>
+            <select
+              id="bulk-upload-sheet"
+              data-testid="bulk-sheet-select"
+              className="input"
+              value={selectedSheet ?? ''}
+              disabled={uploading}
+              onChange={(event) => setSelectedSheet(event.target.value)}
+            >
+              {sheets.map((s) => (
+                <option key={s.name} value={s.name}>
+                  {s.name} — {SHEET_KIND_LABEL[s.kind]} · {s.rows} rows
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-[12px] leading-relaxed text-[#4a5468]">Only this sheet's rows will be uploaded.</p>
+          </div>
+        ) : null}
 
         <p className="text-[12px] leading-relaxed text-[#4a5468]">
           Columns: <span className="font-semibold text-[#0b1220]">Name, Phone, Car Number, Parking/Flat, Package (1–4), Notes, Car Model</span>.

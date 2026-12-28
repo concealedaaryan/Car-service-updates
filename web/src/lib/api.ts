@@ -5,6 +5,7 @@ import type {
   CreateJobResult,
   Customer,
   ImportResult,
+  ImportSheetInfo,
   Job,
   LedgerData,
   Message,
@@ -291,6 +292,15 @@ export const api = {
   rotateExportToken: () => request<{ token: string }>('/api/export/token/rotate', { method: 'POST' }),
 
   // bring the owner's filled Excel into the database
-  importCustomers: (dataUrl: string) =>
-    request<ImportResult>('/api/import/customers', { method: 'POST', body: JSON.stringify({ file: dataUrl }) }),
+  importCustomers: (dataUrl: string, sheet?: string) =>
+    request<ImportResult>('/api/import/customers', {
+      method: 'POST',
+      body: JSON.stringify(sheet ? { file: dataUrl, sheet } : { file: dataUrl }),
+    }),
+  /** Dry run: list the workbook's tabs and what each one looks like, importing nothing. */
+  listImportSheets: (dataUrl: string) =>
+    request<{ sheets: ImportSheetInfo[] }>('/api/import/customers', {
+      method: 'POST',
+      body: JSON.stringify({ file: dataUrl, dryRun: true }),
+    }),
 };

@@ -1304,3 +1304,85 @@ test('bulk upload: a bare customer-number + flat list imports, name left blank',
   await call('DELETE', `/api/customers/${c132[0].id}`);
   await call('DELETE', `/api/customers/${b292.id}`);
 });
+
+test('bulk upload: a many-sheet log book files only the picked sheet', async () => {
+  // Like the studio's real log book: monthly sheets with day columns beside
+  // the one curated phone + flat list. The widest sheet must not win.
+  const monthly = {
+    name: 'Monthly',
+    widths: Array(8).fill(12),
+    rows: [
+      {
+        cells: [
+          { v: 'S.No.', s: 1 },
+          { v: 'Phone No', s: 1 },
+          { v: 'CLIENT NAME', s: 1 },
+          { v: 'BASEMENT', s: 1 },
+          { v: 'PACKAGE', s: 1 },
+          { v: 'REGISTRATION NO.', s: 1 },
+          { v: 'CAR MODEL', s: 1 },
+          { v: 'Service Done', s: 1 },
+        ],
+      },
+      { cells: [null, null, { v: 'Multi Tester' }, { v: 'Basement 1' }, { v: 'Sr. No. 4' }, { v: 'HR26ZZ0001' }, { v: 'Creta' }, { v: 'WWW' }] },
+      { cells: [null, null, null, null, { v: '9' }, { v: 'HR26ZZ0002' }, { v: 'Swift' }, { v: 'WWW' }] },
+    ],
+    merges: [],
+  };
+  const sheet5 = {
+    name: 'Sheet5',
+    widths: [14, 18],
+    rows: [
+      { cells: [{ v: 'FLAT NUMBER', s: 1 }, { v: 'PHONE NUMBER', s: 1 }] },
+      { cells: [{ v: 'C132' }, { v: '9811100020' }] },
+    ],
+    merges: [],
+  };
+  const buf = await buildWorkbook([monthly, sheet5]);
+  const file = `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${buf.toString('base64')}`;
+
+  // The dry run lists the tabs and imports nothing.
+  const dry = await call('POST', '/api/import/customers', { file, dryRun: true });
+  assert.equal(dry.status, 200);
+  assert.deepEqual(
+    dry.data.sheets.map((s) => [s.name, s.kind]),
+    [
+      ['Monthly', 'cars'],
+      ['Sheet5', 'phone-flat'],
+    ],
+  );
+  assert.equal((await call('GET', '/api/customers?q=9811100020')).data.customers.length, 0, 'dry run wrote nothing');
+
+  // Picking Sheet5 files only Sheet5.
+  const only = await call('POST', '/api/import/customers', { file, sheet: 'Sheet5' });
+  assert.equal(only.status, 200);
+  assert.equal(only.data.sheet, 'Sheet5');
+  assert.equal(only.data.inserted.cars, 1);
+  const c132 = (await call('GET', '/api/customers?q=C132')).data.customers[0];
+  assert.equal(c132.phone, '+919811100020');
+  assert.equal(c132.name, null);
+  assert.equal((await call('GET', '/api/customers?q=HR26ZZ0001')).data.customers.length, 0, 'the monthly sheet stayed out');
+
+  // With no sheet picked, the most usable sheet (Monthly) files: the old
+  // book's free-text package wording warns but keeps the car, while a plain
+  // out-of-range package number still skips its row.
+  const monthlyImport = await call('POST', '/api/import/customers', { file });
+  assert.equal(monthlyImport.data.sheet, 'Monthly');
+  assert.equal(monthlyImport.data.inserted.cars, 1);
+  assert.ok(monthlyImport.data.warnings.some((w) => /imported with no package/.test(w.text)));
+  assert.ok(monthlyImport.data.skipped.some((s) => s.row === 3 && /Package/.test(s.reason)));
+
+  const car = (await call('GET', '/api/customers?q=HR26ZZ0001')).data.customers[0];
+  assert.equal(car.name, 'Multi Tester');
+  assert.equal(car.bay, 'Basement 1');
+  assert.equal(car.packageId, null);
+  assert.match(car.notes, /Package: Sr\. No\. 4/);
+
+  // A sheet name that is not in the file is refused, by name.
+  const missing = await call('POST', '/api/import/customers', { file, sheet: 'Nope' });
+  assert.equal(missing.status, 400);
+  assert.match(missing.data.error, /Nope/);
+
+  await call('DELETE', `/api/customers/${car.id}`);
+  await call('DELETE', `/api/customers/${c132.id}`);
+});
